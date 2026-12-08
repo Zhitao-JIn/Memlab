@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Standalone agent memory library implementing Claude memory hierarchy and offline dreaming."
 requires-python = ">=3.11"
 dependencies = [
-    "anthropic==0.115.1",
+    "anthropic==2.18.0",
     "pydantic>=2.7,<3",
 ]
 
