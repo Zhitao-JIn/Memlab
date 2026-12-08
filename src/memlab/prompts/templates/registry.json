@@ -1,0 +1,14 @@
+{
+  "prompts": [
+    {
+      "name": "write",
+      "version": "1.0.0",
+      "filename": "write.md"
+    },
+    {
+      "name": "retrieve",
+      "version": "1.0.0",
+      "filename": "retrieve.md"
+    }
+  ]
+}

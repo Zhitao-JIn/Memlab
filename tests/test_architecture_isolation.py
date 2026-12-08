@@ -47,6 +47,7 @@ def test_importing_all_interfaces_and_schemas_does_not_load_anthropic() -> None:
     # step 1: 在干净子进程中导入全部公开契约出口，避免同进程其他用例干扰
     modules_to_import = [
         "memlab.errors",
+        "memlab.prompts",
         "memlab.facade.schemas",
         *(f"memlab.{mod}.interface" for mod in BUSINESS_MODULES),
         *(f"memlab.{mod}.schema" for mod in BUSINESS_MODULES),
@@ -102,9 +103,28 @@ def test_facade_schemas_has_no_direct_business_module_or_sdk_imports() -> None:
     assert not violations, "Forbidden imports in facade/schemas:\n" + "\n".join(violations)
 
 
+def test_trace_interface_import_does_not_load_implementation() -> None:
+    """验证导入 memlab.trace.interface 时父包懒加载不急切导入具体实现与错误模块。"""
+    probe_code = (
+        "import importlib, sys\n"
+        "importlib.import_module('memlab.trace.interface')\n"
+        "forbidden = ('memlab.trace.jsonl_ledger', 'memlab.trace.errors')\n"
+        "leaked = [m for m in forbidden if m in sys.modules]\n"
+        "assert not leaked, f'trace implementation leaked on interface import: {leaked}'\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", probe_code],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"trace lazy-load isolation failed:\n{proc.stderr}"
+
+
 def test_public_export_files_only_reexport_and_define_all() -> None:
-    """确认所有 schema/interface/facade.schemas 出口文件声明 __all__ 且不直接定义类或函数。"""
+    """确认所有 schema/interface/prompts 出口文件声明 __all__ 且不直接定义类或函数。"""
     export_modules = [
+        "memlab.prompts",
         "memlab.facade.schemas",
         *(f"memlab.{mod}.interface" for mod in BUSINESS_MODULES),
         *(f"memlab.{mod}.schema" for mod in BUSINESS_MODULES),

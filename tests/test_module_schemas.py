@@ -13,7 +13,15 @@ from memlab.llm.schema import FsChange, FsOpKind, RunnerOutput, RunnerUsage
 from memlab.notes.schema import NoteMeta
 from memlab.relation.schema import RelationRecord
 from memlab.representation.schema import WikiLink
-from memlab.trace.schema import TraceEntry, TraceKind
+from memlab.trace.schema import (
+    TRACE_ENTRY_ADAPTER,
+    BaseTraceEntry,
+    EventIngestTrace,
+    FsChangeTrace,
+    LlmRunTrace,
+    TraceKind,
+    TraceMetadataPair,
+)
 from memlab.transcript.schema import MetadataPair, TranscriptEvent
 
 SAMPLE_TS = datetime(2026, 4, 1, 12, 30, 0, tzinfo=UTC)
@@ -249,51 +257,118 @@ def test_llm_schemas_contracts() -> None:
 
 
 def test_trace_schemas_contracts() -> None:
-    """验证 trace 模块 TraceKind 与 TraceEntry 的默认值、边界、不可变与往返。"""
+    """验证 trace 模块 3 类判别式子模型与 TraceMetadataPair 的契约、边界、不可变与往返。"""
     assert [k.value for k in TraceKind] == ["event_ingest", "llm_run", "fs_change"]
 
-    minimal = TraceEntry(
+    pair = TraceMetadataPair(key="k", value="")
+    assert pair.key == "k"
+    assert pair.value == ""
+    _assert_frozen(pair, "value", "changed")
+    _assert_json_roundtrip(pair)
+
+    with pytest.raises(ValidationError):
+        TraceMetadataPair(key="", value="v")
+
+    # 1. EventIngestTrace
+    ingest_min = EventIngestTrace(timestamp=SAMPLE_TS, step_id="s", summary="")
+    assert isinstance(ingest_min, BaseTraceEntry)
+    assert ingest_min.kind == TraceKind.EVENT_INGEST
+    assert ingest_min.metadata == ()
+    assert ingest_min.event_ids == ()
+    _assert_frozen(ingest_min, "summary", "mutated")
+    assert TRACE_ENTRY_ADAPTER.validate_json(ingest_min.model_dump_json()) == ingest_min
+
+    ingest_full = EventIngestTrace(
+        timestamp=SAMPLE_TS,
+        step_id="step-1",
+        summary="ingested 2 events",
+        metadata=(TraceMetadataPair(key="scope", value="session/1"),),
+        event_ids=("evt-1", "evt-2"),
+    )
+    restored_ingest = TRACE_ENTRY_ADAPTER.validate_json(ingest_full.model_dump_json())
+    assert isinstance(restored_ingest, EventIngestTrace)
+    assert restored_ingest == ingest_full
+
+    with pytest.raises(ValidationError):
+        EventIngestTrace(timestamp=SAMPLE_TS, step_id="", summary="x")
+
+    # 2. LlmRunTrace
+    llm_min = LlmRunTrace(
         timestamp=SAMPLE_TS,
         step_id="s",
-        kind=TraceKind.EVENT_INGEST,
         summary="",
+        model="m",
+        prompt_name="p",
+        prompt_version="1",
     )
-    assert minimal.model == ""
-    assert minimal.input_tokens == 0
-    assert minimal.output_tokens == 0
-    assert minimal.elapsed_ms == 0
-    assert minimal.paths == ()
-    assert minimal.event_ids == ()
-    _assert_frozen(minimal, "summary", "mutated")
-    _assert_json_roundtrip(minimal)
+    assert llm_min.kind == TraceKind.LLM_RUN
+    assert llm_min.metadata == ()
+    assert llm_min.input_tokens == 0
+    assert llm_min.output_tokens == 0
+    assert llm_min.elapsed_ms == 0
+    _assert_frozen(llm_min, "model", "other")
+    assert TRACE_ENTRY_ADAPTER.validate_json(llm_min.model_dump_json()) == llm_min
 
-    full = TraceEntry(
+    llm_full = LlmRunTrace(
         timestamp=SAMPLE_TS,
-        step_id="step-42",
-        kind=TraceKind.LLM_RUN,
+        step_id="step-2",
         summary="ran retrieve",
+        metadata=(TraceMetadataPair(key="op", value="retrieve"),),
         model="claude-sonnet",
+        prompt_name="retrieve",
+        prompt_version="1.0.0",
         input_tokens=120,
         output_tokens=45,
         elapsed_ms=820,
-        paths=("/memories/index.md",),
-        event_ids=("evt-1", "evt-2"),
     )
-    _assert_json_roundtrip(full)
+    restored_llm = TRACE_ENTRY_ADAPTER.validate_json(llm_full.model_dump_json())
+    assert isinstance(restored_llm, LlmRunTrace)
+    assert restored_llm == llm_full
 
-    for bad_entry in (
+    for bad_llm in (
         {"step_id": ""},
-        {"kind": "unknown_kind"},
+        {"model": ""},
+        {"prompt_name": ""},
+        {"prompt_version": ""},
         {"input_tokens": -1},
         {"output_tokens": -1},
         {"elapsed_ms": -1},
     ):
         kwargs: dict[str, Any] = {
             "timestamp": SAMPLE_TS,
-            "step_id": "step-1",
-            "kind": TraceKind.FS_CHANGE,
+            "step_id": "step-2",
             "summary": "ok",
-            **bad_entry,
+            "model": "claude-sonnet",
+            "prompt_name": "write",
+            "prompt_version": "1.0.0",
+            **bad_llm,
         }
         with pytest.raises(ValidationError):
-            TraceEntry(**kwargs)
+            LlmRunTrace(**kwargs)
+
+    # 3. FsChangeTrace
+    fs_min = FsChangeTrace(timestamp=SAMPLE_TS, step_id="s", summary="")
+    assert fs_min.kind == TraceKind.FS_CHANGE
+    assert fs_min.metadata == ()
+    assert fs_min.paths == ()
+    _assert_frozen(fs_min, "paths", ("/x",))
+    assert TRACE_ENTRY_ADAPTER.validate_json(fs_min.model_dump_json()) == fs_min
+
+    fs_full = FsChangeTrace(
+        timestamp=SAMPLE_TS,
+        step_id="step-3",
+        summary="updated index",
+        metadata=(TraceMetadataPair(key="op", value="write"),),
+        paths=("/memories/index.md", "/memories/notes/a.md"),
+    )
+    restored_fs = TRACE_ENTRY_ADAPTER.validate_json(fs_full.model_dump_json())
+    assert isinstance(restored_fs, FsChangeTrace)
+    assert restored_fs == fs_full
+
+    with pytest.raises(ValidationError):
+        FsChangeTrace(timestamp=SAMPLE_TS, step_id="", summary="x")
+
+    # 4. 判别式联合体拒绝未知 kind
+    bad_json = '{"timestamp":"2026-04-01T12:30:00Z","step_id":"s1","summary":"x","kind":"unknown"}'
+    with pytest.raises(ValidationError):
+        TRACE_ENTRY_ADAPTER.validate_json(bad_json)
