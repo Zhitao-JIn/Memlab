@@ -13,3 +13,6 @@ build/
 *.sqlite
 *.sqlite3
 *.jsonl
+.coverage
+.coverage.*
+htmlcov/
