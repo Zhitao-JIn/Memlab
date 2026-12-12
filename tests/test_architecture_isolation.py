@@ -67,12 +67,6 @@ def test_importing_all_interfaces_and_schemas_does_not_load_anthropic() -> None:
     )
     assert proc.returncode == 0, f"SDK isolation check failed:\n{proc.stderr}"
 
-    # step 2: 同时在当前进程执行导入以纳入覆盖率统计并复核 sys.modules
-    for name in modules_to_import:
-        importlib.import_module(name)
-    leaked = [m for m in sys.modules if m == "anthropic" or m.startswith("anthropic.")]
-    assert not leaked, f"anthropic leaked into current sys.modules: {leaked}"
-
 
 def test_zero_lateral_imports_between_business_modules() -> None:
     """AST 扫描确认 7 个业务模块之间零横向 import。"""
@@ -140,6 +134,30 @@ def test_transcript_interface_import_does_not_load_implementation() -> None:
         check=False,
     )
     assert proc.returncode == 0, f"transcript lazy-load isolation failed:\n{proc.stderr}"
+
+
+def test_llm_interface_import_does_not_load_implementation() -> None:
+    """验证导入 memlab.llm.interface/schema 时不急切导入具体实现、错误模块与 SDK。"""
+    probe_code = (
+        "import importlib, sys\n"
+        "importlib.import_module('memlab.llm.interface')\n"
+        "importlib.import_module('memlab.llm.schema')\n"
+        "forbidden = (\n"
+        "    'memlab.llm.anthropic_tool_runner',\n"
+        "    'memlab.llm.fake_llm_runner',\n"
+        "    'memlab.llm.errors',\n"
+        "    'anthropic',\n"
+        ")\n"
+        "leaked = [m for m in forbidden if m in sys.modules]\n"
+        "assert not leaked, f'llm implementation leaked on interface/schema import: {leaked}'\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", probe_code],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"llm lazy-load isolation failed:\n{proc.stderr}"
 
 
 def test_public_export_files_only_reexport_and_define_all() -> None:

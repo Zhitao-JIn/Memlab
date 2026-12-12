@@ -1,0 +1,22 @@
+' 对象清单（数据流图，与 llm.flow.puml 的清单一致）
+' - Caller       抽象级别：模块外部调用方  范围：编排层、门面适配层或测试调用方
+' - LlmRunner    抽象级别：模块执行机制    范围：LlmRunnerProtocol、AnthropicToolRunner、FakeLlmRunner
+' - AnthropicSdk 抽象级别：外部模型服务    范围：Anthropic 同步客户端与 client.beta.messages.tool_runner
+' - MemoryTool   抽象级别：传入记忆工具    范围：BetaAbstractMemoryTool 实例
+@startuml llm_dataflow
+left to right direction
+rectangle "Caller\n(模块外部调用方)" as Caller
+rectangle "LlmRunner\n(AnthropicToolRunner / FakeLlmRunner)" as LlmRunner
+rectangle "AnthropicSdk\n(client.beta.messages.tool_runner)" as AnthropicSdk
+rectangle "MemoryTool\n(BetaAbstractMemoryTool)" as MemoryTool
+
+Caller --> LlmRunner : run 入参: (system_prompt, user_content, memory_tool)\n裁剪：非空系统提示词、单次用户内容与本次工具实例（不跨调用保留对话）
+LlmRunner --> AnthropicSdk : tool_runner 请求: model, max_tokens, max_iterations, system, messages, tools, thread=False\n裁剪：每次构造独立单条 user 消息，不传环境变量或默认型号
+AnthropicSdk --> LlmRunner : 逐轮响应: BetaMessage (model, stop_reason, content, usage)\n裁剪：仅按助手消息计数并累加 input_tokens / output_tokens
+AnthropicSdk --> MemoryTool : 工具分派: BetaMemoryTool20250818Command\n裁剪：真实循环由 SDK 通过 call/execute 分派（含达上限最后一轮）
+LlmRunner --> MemoryTool : Fake 脚本命令: BetaMemoryTool20250818Command\n裁剪：FakeLlmRunner 按顺序直接调用 memory_tool.execute(command)
+MemoryTool --> AnthropicSdk : 工具结果: str | ToolError\n裁剪：SDK 将工具异常包装为 is_error tool_result 继续循环
+MemoryTool --> LlmRunner : Fake 工具返回或异常: str | Exception\n裁剪：正常返回继续下一条命令；抛错时立即中止脚本
+LlmRunner --> Caller : 成功返回: RunnerOutput(final_text, usage)\n裁剪：仅拼接最终文本块并附带累计 RunnerUsage（不含文件变更列表）
+LlmRunner --> Caller : 失败返回: RunnerBudgetExceededError | RunnerStoppedError | RunnerApiError | Exception\n裁剪：SDK/循环失败转为 RunnerError 子类并携带 usage；Fake 工具异常直接向上传播
+@enduml

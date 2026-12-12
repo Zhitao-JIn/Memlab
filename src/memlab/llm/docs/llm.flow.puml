@@ -1,0 +1,88 @@
+' 对象清单（流程图，范围：llm 工具循环与记忆工具交互）
+' - Caller       抽象级别：模块外部调用方  范围：编排层、门面适配层或测试调用方
+' - LlmRunner    抽象级别：模块执行机制    范围：LlmRunnerProtocol、AnthropicToolRunner、FakeLlmRunner
+' - AnthropicSdk 抽象级别：外部模型服务    范围：Anthropic 同步客户端与 client.beta.messages.tool_runner
+' - MemoryTool   抽象级别：传入记忆工具    范围：BetaAbstractMemoryTool 实例
+@startuml llm_flow
+|Caller|
+start
+:传入 system_prompt, user_content, memory_tool;
+|LlmRunner|
+if (实现类型?) then (AnthropicToolRunner)
+  :记录 monotonic_ns 起点并初始化零用量;
+  :调用非流式 tool_runner(thread=False, system, user_content, tools);
+  |AnthropicSdk|
+  repeat :请求下一轮助手响应;
+    if (SDK / 网络 / JSON 解码成功?) then (是)
+      |LlmRunner|
+      :iterations += 1; 累计 input/output tokens 与 model;
+      |AnthropicSdk|
+      if (stop_reason == tool_use?) then (是)
+        :分派工具命令到 memory_tool.call / execute;
+        |MemoryTool|
+        :执行记忆读写并返回值或 ToolError;
+        |AnthropicSdk|
+        if (未达 max_iterations?) then (是)
+          :组装 tool_result 继续下一轮;
+        else (否)
+          :上限轮工具已执行，结束循环;
+          break
+        endif
+      elseif (stop_reason in {pause_turn, compaction} 且未达 max_iterations?) then (是)
+        :续跑下一轮助手请求;
+      else (否)
+        :结束循环;
+        break
+      endif
+    else (否)
+      |LlmRunner|
+      :统计已消耗 usage 并记诊断日志;
+      :raise RunnerApiError(usage) from exc;
+      |Caller|
+      :捕获 RunnerApiError;
+      stop
+    endif
+  repeat while (继续迭代)
+  |LlmRunner|
+  if (存在最终响应?) then (否)
+    :统计零轮次 usage 并记诊断日志;
+    :raise RunnerApiError(usage);
+    |Caller|
+    :捕获 RunnerApiError;
+  elseif (stop_reason in {end_turn, stop_sequence}?) then (是)
+    :拼接文本块并构造 RunnerOutput(final_text, usage);
+    |Caller|
+    :接收 RunnerOutput;
+  elseif (stop_reason == tool_use 且 iterations >= max_iterations?) then (是)
+    :记诊断日志并 raise RunnerBudgetExceededError(max_iterations, usage);
+    |Caller|
+    :捕获 RunnerBudgetExceededError;
+  else (否)
+    :记诊断日志并 raise RunnerStoppedError(stop_reason, usage);
+    |Caller|
+    :捕获 RunnerStoppedError;
+  endif
+else (FakeLlmRunner)
+  :按脚本顺序遍历预设 commands;
+  repeat :取出下一条 BetaMemoryTool20250818Command;
+    |MemoryTool|
+    :execute(command);
+    if (工具执行抛错?) then (是)
+      |Caller|
+      :立即中止并接收工具异常;
+      stop
+    endif
+    |LlmRunner|
+  repeat while (仍有剩余命令)
+  if (预设 outcome 为 RunnerOutput?) then (是)
+    :返回预设 RunnerOutput;
+    |Caller|
+    :接收 RunnerOutput;
+  else (否)
+    :调用错误工厂生成并抛出 RunnerError 子类;
+    |Caller|
+    :捕获 RunnerError;
+  endif
+endif
+stop
+@enduml

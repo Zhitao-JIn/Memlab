@@ -50,20 +50,3 @@ class ReadOnlyViolationError(MemlabError):
             code="READONLY_VIOLATION",
         )
         self.command = command
-
-
-class RunnerBudgetExceededError(MemlabError):
-    """模型工具循环超过最大迭代次数或预算上限时抛出的错误。"""
-
-    def __init__(self, max_iterations: int) -> None:
-        """初始化循环预算超限错误。
-
-        参数:
-            max_iterations: 触发熔断的最大迭代次数上限。
-        """
-        assert max_iterations > 0, "max_iterations must be positive"
-        super().__init__(
-            f"Tool runner exceeded max_iterations={max_iterations}",
-            code="RUNNER_BUDGET_EXCEEDED",
-        )
-        self.max_iterations = max_iterations

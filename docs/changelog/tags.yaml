@@ -3,8 +3,10 @@ required:
     format: YYYY-MM-DD
   module:
     - transcript
+    - llm
   change_type:
     - spec
+    - feature
   layer:
     - business
   files:
