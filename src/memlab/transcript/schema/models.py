@@ -13,7 +13,7 @@ TranscriptVerifier = Literal["dreaming", "user", "mechanical"]
 
 
 class MetadataPair(BaseModel):
-    """事件附带或查询筛选用的单条字符串键值对元数据。
+    """事件附带的单条字符串键值对元数据。
 
     字段:
         key: 元数据键名（非空字符串）。
@@ -42,7 +42,7 @@ class TranscriptEvent(BaseModel):
         verified_result: 验证结果（success / failure / unknown）；仅验证类 result 必填。
         verified_reason: 验证理由；仅验证类 result 必填。
         verifier: 验证人身份（dreaming / user / mechanical）；仅验证类 result 必填。
-        metadata: 供键值对精确交集筛选（AND）的结构化元数据标签。
+        metadata: 事件附带的结构化键值对元数据标签。
         payload_json: 宿主可选的序列化不透明载荷。
         occurred_at: 事件发生时间（UTC）；写入前可省略，已写入记录必填。
     """
