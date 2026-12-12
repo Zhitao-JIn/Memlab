@@ -12,7 +12,7 @@ from pydantic import BaseModel, ValidationError
 import memlab.transcript as transcript_pkg
 from memlab.errors import MemlabError
 from memlab.injection.schema import InjectionView
-from memlab.llm.schema import FsChange, FsOpKind, RunnerOutput, RunnerUsage
+from memlab.llm.schema import RunnerOutput, RunnerUsage
 from memlab.notes.schema import NoteMeta
 from memlab.relation.schema import RelationRecord
 from memlab.representation.schema import WikiLink
@@ -371,33 +371,7 @@ def test_relation_record_contract() -> None:
 
 
 def test_llm_schemas_contracts() -> None:
-    """验证 llm 模块 FsOpKind、FsChange、RunnerUsage、RunnerOutput 的契约。"""
-    assert [op.value for op in FsOpKind] == [
-        "create",
-        "str_replace",
-        "insert",
-        "delete",
-        "rename",
-    ]
-
-    change = FsChange(op=FsOpKind.CREATE, path="p")
-    assert change.new_path is None
-    _assert_frozen(change, "path", "/other")
-    _assert_json_roundtrip(change)
-
-    rename_change = FsChange(
-        op=FsOpKind.RENAME,
-        path="/memories/notes/a.md",
-        new_path="/memories/notes/b.md",
-    )
-    _assert_json_roundtrip(rename_change)
-
-    with pytest.raises(ValidationError):
-        FsChange(op=FsOpKind.DELETE, path="")
-
-    with pytest.raises(ValidationError):
-        FsChange(op=cast(Any, "invalid_op"), path="/memories/notes/a.md")
-
+    """验证 llm 模块 RunnerUsage 与 RunnerOutput 的契约。"""
     usage = RunnerUsage(
         model="m",
         iterations=0,
@@ -436,14 +410,13 @@ def test_llm_schemas_contracts() -> None:
             RunnerUsage(**kwargs)
 
     minimal_output = RunnerOutput(final_text="", usage=usage)
-    assert minimal_output.changes == ()
+    assert not hasattr(minimal_output, "changes")
     _assert_frozen(minimal_output, "final_text", "changed")
     _assert_json_roundtrip(minimal_output)
 
     full_output = RunnerOutput(
         final_text="done",
-        usage=usage,
-        changes=(change, rename_change),
+        usage=positive_usage,
     )
     _assert_json_roundtrip(full_output)
 

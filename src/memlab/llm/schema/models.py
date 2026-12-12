@@ -2,35 +2,7 @@
 
 from __future__ import annotations
 
-from enum import StrEnum
-
 from pydantic import BaseModel, ConfigDict, Field
-
-
-class FsOpKind(StrEnum):
-    """记忆文件工具执行过的写操作类型。"""
-
-    CREATE = "create"
-    STR_REPLACE = "str_replace"
-    INSERT = "insert"
-    DELETE = "delete"
-    RENAME = "rename"
-
-
-class FsChange(BaseModel):
-    """单次记忆目录文件变更记录。
-
-    字段:
-        op: 写操作种类。
-        path: 目标逻辑路径（rename 时为源路径）。
-        new_path: 仅 rename 操作非空，表示目标路径。
-    """
-
-    model_config = ConfigDict(frozen=True)
-
-    op: FsOpKind
-    path: str = Field(min_length=1)
-    new_path: str | None = None
 
 
 class RunnerUsage(BaseModel):
@@ -59,11 +31,9 @@ class RunnerOutput(BaseModel):
     字段:
         final_text: 模型最终输出的总结或检索说明。
         usage: 本次循环累计的 token 与耗时统计。
-        changes: 本次循环中实际落盘的文件变更列表（只读模式下必为空）。
     """
 
     model_config = ConfigDict(frozen=True)
 
     final_text: str
     usage: RunnerUsage
-    changes: tuple[FsChange, ...] = ()

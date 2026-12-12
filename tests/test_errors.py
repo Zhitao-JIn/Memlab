@@ -10,7 +10,6 @@ from memlab.errors import (
     MemlabError,
     MissingTranscriptError,
     ReadOnlyViolationError,
-    RunnerBudgetExceededError,
 )
 
 
@@ -98,21 +97,3 @@ def test_readonly_violation_error_rejects_non_string_command(bad_command: object
     """验证 ReadOnlyViolationError 对非字符串 command（含 bytes）触发左原子条件 assert。"""
     with pytest.raises(AssertionError, match="command must be a non-empty string"):
         ReadOnlyViolationError(cast(Any, bad_command))
-
-
-@pytest.mark.parametrize("limit", [1, 16])
-def test_runner_budget_exceeded_error_usage_and_boundary(limit: int) -> None:
-    """演示 RunnerBudgetExceededError 的正常构造与正整数下界（1）。"""
-    err = RunnerBudgetExceededError(limit)
-    assert isinstance(err, MemlabError)
-    assert err.code == "RUNNER_BUDGET_EXCEEDED"
-    assert err.max_iterations == limit
-    assert err.message == f"Tool runner exceeded max_iterations={limit}"
-    assert str(err) == err.message
-
-
-@pytest.mark.parametrize("bad_limit", [0, -1, -100])
-def test_runner_budget_exceeded_error_rejects_non_positive_limit(bad_limit: int) -> None:
-    """验证 RunnerBudgetExceededError 对非正 max_iterations 触发前置 assert。"""
-    with pytest.raises(AssertionError, match="max_iterations must be positive"):
-        RunnerBudgetExceededError(bad_limit)

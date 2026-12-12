@@ -21,8 +21,14 @@ class LlmRunnerProtocol(Protocol):
     ) -> RunnerOutput:
         """执行一次完整的模型工具调用循环直至结束。
 
-        承诺: 返回最终文本与累计用量；不直接修改调用方传入的外部状态。
-        失败: 超过 max_iterations 抛出 RunnerBudgetExceededError；外部 SDK 异常转为具名错误。
-        前置: system_prompt 与 user_content 非空。
+        承诺:
+            每次调用从独立的新对话开始，使用本次传入的 memory_tool 执行记忆操作；
+            返回最终文本与整个循环的累计用量。
+        失败:
+            达到 max_iterations 仍请求调用工具时抛出 RunnerBudgetExceededError；
+            模型以 end_turn / stop_sequence 之外的原因结束时抛出 RunnerStoppedError；
+            SDK、网络异常或无响应结束时抛出 RunnerApiError。
+        前置:
+            system_prompt 与 user_content 为非空字符串，memory_tool 为有效记忆工具实例。
         """
         ...
