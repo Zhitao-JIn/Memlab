@@ -1,0 +1,14 @@
+required:
+  date:
+    format: YYYY-MM-DD
+  module:
+    - transcript
+  change_type:
+    - spec
+  layer:
+    - business
+  files:
+    format: list of repo-root-relative paths
+optional:
+  corrects:
+    format: file name of the record being corrected

@@ -1,0 +1,96 @@
+' 对象清单（流程图，范围：transcript 存储协议层交互）
+' - Caller           抽象级别：模块外部调用方  范围：宿主或上层适配层
+' - TranscriptStore  抽象级别：模块存储协议    范围：TranscriptStoreProtocol（transcript/interface/protocol.py）
+@startuml transcript_flow
+|Caller|
+start
+if (调用操作?) then (append)
+  :传入待写入 TranscriptEvent;
+  |TranscriptStore|
+  if (引用任务/父任务存在且为 task?) then (是)
+    if (detail/result 提供 scope 时与任务一致?) then (是)
+      if (底层存储可写?) then (是)
+        :分配 event_id/seq 并补齐 scope/occurred_at;
+        :落盘并返回已写入 TranscriptEvent;
+        |Caller|
+        :接收已写入 TranscriptEvent;
+      else (否)
+        |TranscriptStore|
+        :抛出 TranscriptStoreError;
+        |Caller|
+        :捕获 TranscriptStoreError;
+      endif
+    else (否)
+      |TranscriptStore|
+      :不追加并抛出 TranscriptScopeMismatchError;
+      |Caller|
+      :捕获 TranscriptScopeMismatchError;
+    endif
+  else (否)
+    |TranscriptStore|
+    :不追加并抛出 TranscriptTaskNotFoundError;
+    |Caller|
+    :捕获 TranscriptTaskNotFoundError;
+  endif
+elseif (get)
+  |Caller|
+  :传入 event_id;
+  |TranscriptStore|
+  if (底层存储可读?) then (是)
+    if (命中已写入记录?) then (是)
+      :返回 TranscriptEvent;
+      |Caller|
+      :接收 TranscriptEvent;
+    else (否)
+      |TranscriptStore|
+      :返回 None;
+      |Caller|
+      :接收 None;
+    endif
+  else (否)
+    |TranscriptStore|
+    :抛出 TranscriptStoreError;
+    |Caller|
+    :捕获 TranscriptStoreError;
+  endif
+elseif (list_by_task)
+  |Caller|
+  :传入 task_id;
+  |TranscriptStore|
+  if (task_id 存在且为 task?) then (是)
+    if (底层存储可读?) then (是)
+      :按 seq 升序收集任务与直属 detail/result;
+      :返回 list[TranscriptEvent];
+      |Caller|
+      :接收 list[TranscriptEvent];
+    else (否)
+      |TranscriptStore|
+      :抛出 TranscriptStoreError;
+      |Caller|
+      :捕获 TranscriptStoreError;
+    endif
+  else (否)
+    |TranscriptStore|
+    :抛出 TranscriptTaskNotFoundError;
+    |Caller|
+    :捕获 TranscriptTaskNotFoundError;
+  endif
+else (list_by_scope)
+  |Caller|
+  :传入 scope、limit、filters;
+  |TranscriptStore|
+  if (底层存储可读?) then (是)
+    :按 scope 与 filters 交集筛选已写入记录;
+    :按 occurred_at -> 任务标识 -> seq 升序排序并截取 limit;
+    :返回 list[TranscriptEvent];
+    |Caller|
+    :接收 list[TranscriptEvent];
+  else (否)
+    |TranscriptStore|
+    :抛出 TranscriptStoreError;
+    |Caller|
+    :捕获 TranscriptStoreError;
+  endif
+endif
+stop
+@enduml

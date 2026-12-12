@@ -1,0 +1,21 @@
+' 对象清单（数据流图，与 transcript.flow.puml 的清单一致）
+' - Caller           抽象级别：模块外部调用方  范围：宿主或上层适配层
+' - TranscriptStore  抽象级别：模块存储协议    范围：TranscriptStoreProtocol（transcript/interface/protocol.py）
+@startuml transcript_dataflow
+left to right direction
+rectangle "Caller\n(模块外部调用方)" as Caller
+rectangle "TranscriptStore\n(模块存储协议)" as TranscriptStore
+
+Caller --> TranscriptStore : append: TranscriptEvent\n裁剪：待写入状态（event_id/seq 为 None，按 kind 校验字段）
+TranscriptStore --> Caller : append 返回: TranscriptEvent\n裁剪：补齐 event_id/seq/scope/occurred_at 的已写入记录
+TranscriptStore --> Caller : append 失败: TranscriptTaskNotFoundError / TranscriptScopeMismatchError / TranscriptStoreError\n裁剪：引用失效或 scope 冲突时不追加
+
+Caller --> TranscriptStore : get: event_id (str)\n裁剪：非空字符串
+TranscriptStore --> Caller : get 返回: TranscriptEvent | None | TranscriptStoreError\n裁剪：仅返回精确命中的已写入记录或 None
+
+Caller --> TranscriptStore : list_by_task: task_id (str)\n裁剪：非空字符串
+TranscriptStore --> Caller : list_by_task 返回: list[TranscriptEvent] | TranscriptTaskNotFoundError | TranscriptStoreError\n裁剪：仅任务本身与直属 detail/result，按 seq 升序
+
+Caller --> TranscriptStore : list_by_scope: scope (str), limit (int), filters (Sequence[MetadataPair])\n裁剪：scope 非空，limit > 0
+TranscriptStore --> Caller : list_by_scope 返回: list[TranscriptEvent] | TranscriptStoreError\n裁剪：scope + filters(AND) 筛选，按 (occurred_at, 任务标识, seq) 升序后截取 limit
+@enduml
