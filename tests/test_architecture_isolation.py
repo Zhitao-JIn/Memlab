@@ -121,6 +121,27 @@ def test_trace_interface_import_does_not_load_implementation() -> None:
     assert proc.returncode == 0, f"trace lazy-load isolation failed:\n{proc.stderr}"
 
 
+def test_transcript_interface_import_does_not_load_implementation() -> None:
+    """验证导入 memlab.transcript.interface/schema 时不急切导入 SQLite 实现与错误模块。"""
+    probe_code = (
+        "import importlib, sys\n"
+        "importlib.import_module('memlab.transcript.interface')\n"
+        "importlib.import_module('memlab.transcript.schema')\n"
+        "forbidden = ('memlab.transcript.sqlite_store', 'memlab.transcript.errors')\n"
+        "leaked = [m for m in forbidden if m in sys.modules]\n"
+        "assert not leaked, (\n"
+        "    f'transcript implementation leaked on interface/schema import: {leaked}'\n"
+        ")\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", probe_code],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"transcript lazy-load isolation failed:\n{proc.stderr}"
+
+
 def test_public_export_files_only_reexport_and_define_all() -> None:
     """确认所有 schema/interface/prompts 出口文件声明 __all__ 且不直接定义类或函数。"""
     export_modules = [

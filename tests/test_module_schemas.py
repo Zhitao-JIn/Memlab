@@ -26,6 +26,7 @@ from memlab.trace.schema import (
     TraceMetadataPair,
 )
 from memlab.transcript import (
+    SqliteTranscriptStore,
     TranscriptScopeMismatchError,
     TranscriptStoreError,
     TranscriptTaskNotFoundError,
@@ -236,10 +237,12 @@ def test_metadata_pair_and_transcript_event_contracts() -> None:
 def test_transcript_errors_and_protocol_exports() -> None:
     """验证 transcript 具名错误导出、继承关系、属性及存储协议签名。"""
     assert set(transcript_pkg.__all__) == {
+        "SqliteTranscriptStore",
         "TranscriptScopeMismatchError",
         "TranscriptStoreError",
         "TranscriptTaskNotFoundError",
     }
+    assert transcript_pkg.SqliteTranscriptStore is SqliteTranscriptStore
     assert transcript_pkg.TranscriptStoreError is TranscriptStoreError
     assert transcript_pkg.TranscriptTaskNotFoundError is TranscriptTaskNotFoundError
     assert transcript_pkg.TranscriptScopeMismatchError is TranscriptScopeMismatchError
@@ -274,15 +277,15 @@ def test_transcript_errors_and_protocol_exports() -> None:
         TranscriptScopeMismatchError("task-1", "", "scope/a")
 
     assert not hasattr(TranscriptStoreProtocol, "append_batch")
-    for method_name in ("append", "get", "list_by_task", "list_by_scope"):
+    assert not hasattr(TranscriptStoreProtocol, "get")
+    assert not hasattr(TranscriptStoreProtocol, "list_by_scope")
+    for method_name in ("append", "list_by_task"):
         assert callable(getattr(TranscriptStoreProtocol, method_name))
 
     append_sig = inspect.signature(TranscriptStoreProtocol.append)
     assert list(append_sig.parameters) == ["self", "event"]
     list_task_sig = inspect.signature(TranscriptStoreProtocol.list_by_task)
     assert list(list_task_sig.parameters) == ["self", "task_id"]
-    list_scope_sig = inspect.signature(TranscriptStoreProtocol.list_by_scope)
-    assert list(list_scope_sig.parameters) == ["self", "scope", "limit", "filters"]
 
 
 def test_note_meta_contract() -> None:

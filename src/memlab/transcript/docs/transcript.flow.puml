@@ -1,51 +1,51 @@
-' 对象清单（流程图，范围：transcript 存储协议层交互）
+' 对象清单（流程图，范围：transcript 存储协议与 SQLite 实现交互）
 ' - Caller           抽象级别：模块外部调用方  范围：宿主或上层适配层
-' - TranscriptStore  抽象级别：模块存储协议    范围：TranscriptStoreProtocol（transcript/interface/protocol.py）
+' - TranscriptStore  抽象级别：模块存储能力    范围：TranscriptStoreProtocol（transcript/interface/protocol.py）与 SqliteTranscriptStore（transcript/sqlite_store.py）
 @startuml transcript_flow
 |Caller|
 start
-if (调用操作?) then (append)
+if (调用操作?) then (构造 SqliteTranscriptStore)
+  :传入 db_path (str | Path);
+  |TranscriptStore|
+  if (打开数据库并初始化表与索引成功?) then (是)
+    :返回可用存储实例;
+    |Caller|
+    :持有 TranscriptStore;
+  else (否)
+    |TranscriptStore|
+    :回滚并翻译为 TranscriptStoreError;
+    |Caller|
+    :捕获 TranscriptStoreError;
+  endif
+elseif (append)
+  |Caller|
   :传入待写入 TranscriptEvent;
   |TranscriptStore|
-  if (引用任务/父任务存在且为 task?) then (是)
-    if (detail/result 提供 scope 时与任务一致?) then (是)
-      if (底层存储可写?) then (是)
-        :分配 event_id/seq 并补齐 scope/occurred_at;
-        :落盘并返回已写入 TranscriptEvent;
-        |Caller|
-        :接收已写入 TranscriptEvent;
+  if (开启 BEGIN IMMEDIATE 写事务成功?) then (是)
+    if (引用任务/父任务存在且为 task?) then (是)
+      if (detail/result 提供 scope 时与任务一致?) then (是)
+        :分配 UUID event_id、递增 seq 并补齐 scope/occurred_at;
+        if (写入记录并提交 COMMIT 成功?) then (是)
+          :返回已写入 TranscriptEvent;
+          |Caller|
+          :接收已写入 TranscriptEvent;
+        else (否)
+          |TranscriptStore|
+          :执行 ROLLBACK 并抛出 TranscriptStoreError;
+          |Caller|
+          :捕获 TranscriptStoreError;
+        endif
       else (否)
         |TranscriptStore|
-        :抛出 TranscriptStoreError;
+        :执行 ROLLBACK 并抛出 TranscriptScopeMismatchError;
         |Caller|
-        :捕获 TranscriptStoreError;
+        :捕获 TranscriptScopeMismatchError;
       endif
     else (否)
       |TranscriptStore|
-      :不追加并抛出 TranscriptScopeMismatchError;
+      :执行 ROLLBACK 并抛出 TranscriptTaskNotFoundError;
       |Caller|
-      :捕获 TranscriptScopeMismatchError;
-    endif
-  else (否)
-    |TranscriptStore|
-    :不追加并抛出 TranscriptTaskNotFoundError;
-    |Caller|
-    :捕获 TranscriptTaskNotFoundError;
-  endif
-elseif (get)
-  |Caller|
-  :传入 event_id;
-  |TranscriptStore|
-  if (底层存储可读?) then (是)
-    if (命中已写入记录?) then (是)
-      :返回 TranscriptEvent;
-      |Caller|
-      :接收 TranscriptEvent;
-    else (否)
-      |TranscriptStore|
-      :返回 None;
-      |Caller|
-      :接收 None;
+      :捕获 TranscriptTaskNotFoundError;
     endif
   else (否)
     |TranscriptStore|
@@ -53,38 +53,28 @@ elseif (get)
     |Caller|
     :捕获 TranscriptStoreError;
   endif
-elseif (list_by_task)
+else (list_by_task)
   |Caller|
   :传入 task_id;
   |TranscriptStore|
-  if (task_id 存在且为 task?) then (是)
-    if (底层存储可读?) then (是)
-      :按 seq 升序收集任务与直属 detail/result;
-      :返回 list[TranscriptEvent];
-      |Caller|
-      :接收 list[TranscriptEvent];
+  if (开启读取快照事务成功?) then (是)
+    if (task_id 存在且为 task?) then (是)
+      if (按 seq 升序读取并校验全部直属记录成功?) then (是)
+        :提交读事务并返回 list[TranscriptEvent];
+        |Caller|
+        :接收 list[TranscriptEvent];
+      else (否)
+        |TranscriptStore|
+        :执行 ROLLBACK 并抛出 TranscriptStoreError;
+        |Caller|
+        :捕获 TranscriptStoreError;
+      endif
     else (否)
       |TranscriptStore|
-      :抛出 TranscriptStoreError;
+      :执行 ROLLBACK 并抛出 TranscriptTaskNotFoundError;
       |Caller|
-      :捕获 TranscriptStoreError;
+      :捕获 TranscriptTaskNotFoundError;
     endif
-  else (否)
-    |TranscriptStore|
-    :抛出 TranscriptTaskNotFoundError;
-    |Caller|
-    :捕获 TranscriptTaskNotFoundError;
-  endif
-else (list_by_scope)
-  |Caller|
-  :传入 scope、limit、filters;
-  |TranscriptStore|
-  if (底层存储可读?) then (是)
-    :按 scope 与 filters 交集筛选已写入记录;
-    :按 occurred_at -> 任务标识 -> seq 升序排序并截取 limit;
-    :返回 list[TranscriptEvent];
-    |Caller|
-    :接收 list[TranscriptEvent];
   else (否)
     |TranscriptStore|
     :抛出 TranscriptStoreError;

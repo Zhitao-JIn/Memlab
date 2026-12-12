@@ -11,14 +11,19 @@ if TYPE_CHECKING:
         TranscriptStoreError,
         TranscriptTaskNotFoundError,
     )
+    from memlab.transcript.sqlite_store import SqliteTranscriptStore
+
+    __dict__: dict[str, object]
 
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
+    "SqliteTranscriptStore": ("memlab.transcript.sqlite_store", "SqliteTranscriptStore"),
     "TranscriptScopeMismatchError": ("memlab.transcript.errors", "TranscriptScopeMismatchError"),
     "TranscriptStoreError": ("memlab.transcript.errors", "TranscriptStoreError"),
     "TranscriptTaskNotFoundError": ("memlab.transcript.errors", "TranscriptTaskNotFoundError"),
 }
 
 __all__ = [
+    "SqliteTranscriptStore",
     "TranscriptScopeMismatchError",
     "TranscriptStoreError",
     "TranscriptTaskNotFoundError",
