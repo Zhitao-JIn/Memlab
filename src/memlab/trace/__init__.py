@@ -3,6 +3,13 @@
 from __future__ import annotations
 
 from importlib import import_module
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from memlab.trace.errors import TraceReadError, TraceWriteError
+    from memlab.trace.jsonl_ledger import JsonlTraceLedger
+
+    __dict__: dict[str, object]
 
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "JsonlTraceLedger": ("memlab.trace.jsonl_ledger", "JsonlTraceLedger"),

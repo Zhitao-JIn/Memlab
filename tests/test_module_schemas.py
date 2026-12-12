@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import inspect
 from datetime import UTC, datetime
 from typing import Any, cast
 
 import pytest
 from pydantic import BaseModel, ValidationError
 
+import memlab.transcript as transcript_pkg
+from memlab.errors import MemlabError
 from memlab.injection.schema import InjectionView
 from memlab.llm.schema import FsChange, FsOpKind, RunnerOutput, RunnerUsage
 from memlab.notes.schema import NoteMeta
@@ -22,6 +25,12 @@ from memlab.trace.schema import (
     TraceKind,
     TraceMetadataPair,
 )
+from memlab.transcript import (
+    TranscriptScopeMismatchError,
+    TranscriptStoreError,
+    TranscriptTaskNotFoundError,
+)
+from memlab.transcript.interface import TranscriptStoreProtocol
 from memlab.transcript.schema import MetadataPair, TranscriptEvent
 
 SAMPLE_TS = datetime(2026, 4, 1, 12, 30, 0, tzinfo=UTC)
@@ -41,7 +50,7 @@ def _assert_frozen(model: BaseModel, field_name: str, new_value: object) -> None
 
 
 def test_metadata_pair_and_transcript_event_contracts() -> None:
-    """验证 transcript 模块 MetadataPair 与 TranscriptEvent 的默认值、边界、不可变与往返。"""
+    """验证 transcript 模块 MetadataPair 与 TranscriptEvent 四种形态、生命周期、不可变与往返。"""
     pair = MetadataPair(key="k", value="")
     assert pair.key == "k"
     assert pair.value == ""
@@ -51,49 +60,229 @@ def test_metadata_pair_and_transcript_event_contracts() -> None:
     with pytest.raises(ValidationError):
         MetadataPair(key="", value="v")
 
-    minimal = TranscriptEvent(
-        event_id="e",
-        scope="s",
-        seq=0,
-        kind="k",
-        text="",
-        occurred_at=SAMPLE_TS,
-    )
-    assert minimal.metadata == ()
-    assert minimal.payload_json == ""
-    assert minimal.seq == 0
-    _assert_frozen(minimal, "text", "mutated")
-    _assert_json_roundtrip(minimal)
+    # step 1: 合法待写入与已写入 task 记录（含可选 parent_task_id）
+    pending_task = TranscriptEvent(kind="task", scope="s", text="open door")
+    assert pending_task.event_id is None
+    assert pending_task.seq is None
+    assert pending_task.parent_task_id is None
+    assert pending_task.metadata == ()
+    assert pending_task.payload_json == ""
+    assert pending_task.occurred_at is None
+    _assert_frozen(pending_task, "text", "mutated")
+    _assert_json_roundtrip(pending_task)
 
-    full = TranscriptEvent(
-        event_id="evt-001",
+    persisted_subtask = TranscriptEvent(
+        kind="task",
+        event_id="task-2",
+        seq=0,
         scope="session/alpha",
-        seq=7,
-        kind="tool_result",
-        text="opened door",
+        parent_task_id="task-1",
+        text="find key",
         metadata=(MetadataPair(key="room", value="hall"),),
         payload_json='{"ok": true}',
         occurred_at=SAMPLE_TS,
     )
-    _assert_json_roundtrip(full)
+    _assert_json_roundtrip(persisted_subtask)
 
-    for bad_kwargs in (
-        {"event_id": ""},
-        {"scope": ""},
-        {"seq": -1},
-        {"kind": ""},
-    ):
-        kwargs: dict[str, Any] = {
+    # step 2: 合法待写入与已写入 detail 记录
+    pending_detail = TranscriptEvent(kind="detail", task_id="task-1", text="checked drawer")
+    assert pending_detail.scope is None
+    _assert_json_roundtrip(pending_detail)
+
+    persisted_detail = TranscriptEvent(
+        kind="detail",
+        event_id="evt-2",
+        seq=1,
+        scope="session/alpha",
+        task_id="task-1",
+        text="checked drawer",
+        occurred_at=SAMPLE_TS,
+    )
+    _assert_json_roundtrip(persisted_detail)
+
+    # step 3: 合法待写入与已写入 result（估计）及 result（验证）记录
+    for est_val in ("success", "failure", "unknown"):
+        pending_est = TranscriptEvent(
+            kind="result",
+            task_id="task-1",
+            estimated_result=cast(Any, est_val),
+            estimated_reason="door opened",
+        )
+        _assert_json_roundtrip(pending_est)
+
+    persisted_est = TranscriptEvent(
+        kind="result",
+        event_id="evt-3",
+        seq=2,
+        scope="session/alpha",
+        task_id="task-1",
+        estimated_result="success",
+        estimated_reason="door opened",
+        occurred_at=SAMPLE_TS,
+    )
+    _assert_json_roundtrip(persisted_est)
+
+    for verifier_val in ("dreaming", "user", "mechanical"):
+        pending_ver = TranscriptEvent(
+            kind="result",
+            task_id="task-1",
+            verified_result="failure",
+            verified_reason="door remained locked",
+            verifier=cast(Any, verifier_val),
+        )
+        _assert_json_roundtrip(pending_ver)
+
+    persisted_ver = TranscriptEvent(
+        kind="result",
+        event_id="evt-4",
+        seq=3,
+        scope="session/alpha",
+        task_id="task-1",
+        verified_result="verified_result" if False else "unknown",
+        verified_reason="inconclusive",
+        verifier="user",
+        occurred_at=SAMPLE_TS,
+    )
+    _assert_json_roundtrip(persisted_ver)
+
+    # step 4: 非法记录（缺项、禁填、混填、非法取值、未知 kind、半补齐、负 seq、已写入缺字段）
+    invalid_payloads: tuple[dict[str, Any], ...] = (
+        {"kind": "unknown_kind", "scope": "s", "text": "hi"},
+        {"kind": "task", "text": "missing scope"},
+        {"kind": "task", "scope": "s"},
+        {"kind": "task", "scope": "", "text": "empty scope"},
+        {"kind": "task", "scope": "s", "text": ""},
+        {"kind": "task", "scope": "s", "text": "ok", "task_id": "task-1"},
+        {"kind": "task", "scope": "s", "text": "ok", "estimated_result": "success"},
+        {"kind": "task", "scope": "s", "text": "ok", "verifier": "user"},
+        {"kind": "detail", "text": "missing task_id"},
+        {"kind": "detail", "task_id": "task-1"},
+        {"kind": "detail", "task_id": "", "text": "empty task_id"},
+        {"kind": "detail", "task_id": "task-1", "text": ""},
+        {"kind": "detail", "task_id": "task-1", "text": "ok", "parent_task_id": "p-1"},
+        {"kind": "detail", "task_id": "task-1", "text": "ok", "verified_result": "success"},
+        {"kind": "result", "estimated_result": "success", "estimated_reason": "missing task_id"},
+        {"kind": "result", "task_id": "task-1"},
+        {"kind": "result", "task_id": "task-1", "estimated_result": "success"},
+        {"kind": "result", "task_id": "task-1", "estimated_reason": "only reason"},
+        {
+            "kind": "result",
+            "task_id": "task-1",
+            "verified_result": "success",
+            "verified_reason": "missing verifier",
+        },
+        {
+            "kind": "result",
+            "task_id": "task-1",
+            "estimated_result": "success",
+            "estimated_reason": "ok",
+            "verified_result": "success",
+            "verified_reason": "ok",
+            "verifier": "user",
+        },
+        {
+            "kind": "result",
+            "task_id": "task-1",
+            "estimated_result": "success",
+            "estimated_reason": "ok",
+            "text": "forbidden text",
+        },
+        {
+            "kind": "result",
+            "task_id": "task-1",
+            "estimated_result": "success",
+            "estimated_reason": "ok",
+            "parent_task_id": "p-1",
+        },
+        {
+            "kind": "result",
+            "task_id": "task-1",
+            "estimated_result": "maybe",
+            "estimated_reason": "bad enum",
+        },
+        {
+            "kind": "result",
+            "task_id": "task-1",
+            "verified_result": "success",
+            "verified_reason": "ok",
+            "verifier": "agent",
+        },
+        {"kind": "task", "scope": "s", "text": "ok", "event_id": "evt-1"},
+        {"kind": "task", "scope": "s", "text": "ok", "seq": 0},
+        {"kind": "task", "scope": "s", "text": "ok", "event_id": "evt-1", "seq": -1},
+        {"kind": "task", "scope": "s", "text": "ok", "event_id": "", "seq": 0},
+        {
+            "kind": "detail",
             "event_id": "evt-1",
-            "scope": "s1",
             "seq": 0,
-            "kind": "msg",
-            "text": "hi",
+            "task_id": "task-1",
+            "text": "missing scope",
             "occurred_at": SAMPLE_TS,
-            **bad_kwargs,
-        }
+        },
+        {
+            "kind": "detail",
+            "event_id": "evt-1",
+            "seq": 0,
+            "scope": "s",
+            "task_id": "task-1",
+            "text": "missing occurred_at",
+        },
+    )
+    for bad_kwargs in invalid_payloads:
         with pytest.raises(ValidationError):
-            TranscriptEvent(**kwargs)
+            TranscriptEvent(**bad_kwargs)
+
+
+def test_transcript_errors_and_protocol_exports() -> None:
+    """验证 transcript 具名错误导出、继承关系、属性及存储协议签名。"""
+    assert set(transcript_pkg.__all__) == {
+        "TranscriptScopeMismatchError",
+        "TranscriptStoreError",
+        "TranscriptTaskNotFoundError",
+    }
+    assert transcript_pkg.TranscriptStoreError is TranscriptStoreError
+    assert transcript_pkg.TranscriptTaskNotFoundError is TranscriptTaskNotFoundError
+    assert transcript_pkg.TranscriptScopeMismatchError is TranscriptScopeMismatchError
+
+    with pytest.raises(AttributeError, match="no attribute 'NotExported'"):
+        _ = transcript_pkg.NotExported
+
+    not_found = TranscriptTaskNotFoundError("task-404", "missing")
+    assert isinstance(not_found, TranscriptStoreError)
+    assert isinstance(not_found, MemlabError)
+    assert not_found.task_id == "task-404"
+    assert not_found.code == "TRANSCRIPT_TASK_NOT_FOUND"
+
+    whitespace_not_found = TranscriptTaskNotFoundError(" ")
+    assert whitespace_not_found.task_id == " "
+
+    mismatch = TranscriptScopeMismatchError("task-1", "scope/b", "scope/a")
+    assert isinstance(mismatch, TranscriptStoreError)
+    assert mismatch.task_id == "task-1"
+    assert mismatch.provided_scope == "scope/b"
+    assert mismatch.task_scope == "scope/a"
+    assert mismatch.code == "TRANSCRIPT_SCOPE_MISMATCH"
+
+    whitespace_mismatch = TranscriptScopeMismatchError(" ", "  ", "\t")
+    assert whitespace_mismatch.task_id == " "
+    assert whitespace_mismatch.provided_scope == "  "
+    assert whitespace_mismatch.task_scope == "\t"
+
+    with pytest.raises(AssertionError, match="task_id must be a non-empty string"):
+        TranscriptTaskNotFoundError("")
+    with pytest.raises(AssertionError, match="provided_scope must be a non-empty string"):
+        TranscriptScopeMismatchError("task-1", "", "scope/a")
+
+    assert not hasattr(TranscriptStoreProtocol, "append_batch")
+    for method_name in ("append", "get", "list_by_task", "list_by_scope"):
+        assert callable(getattr(TranscriptStoreProtocol, method_name))
+
+    append_sig = inspect.signature(TranscriptStoreProtocol.append)
+    assert list(append_sig.parameters) == ["self", "event"]
+    list_task_sig = inspect.signature(TranscriptStoreProtocol.list_by_task)
+    assert list(list_task_sig.parameters) == ["self", "task_id"]
+    list_scope_sig = inspect.signature(TranscriptStoreProtocol.list_by_scope)
+    assert list(list_scope_sig.parameters) == ["self", "scope", "limit", "filters"]
 
 
 def test_note_meta_contract() -> None:
