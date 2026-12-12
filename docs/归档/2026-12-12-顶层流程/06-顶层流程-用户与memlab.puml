@@ -1,0 +1,48 @@
+@startuml 06-user-memlab
+title memlab 顶层流程 (2026-12-10, 重新讨论)\n抽象级别: 最高层; 角色: 用户 (宿主 agent), memlab (黑盒)
+skinparam defaultFontName "Microsoft YaHei"
+skinparam shadowing false
+
+|用户 (宿主 agent)|
+start
+:预先维护知识库\n(地图, 基础信息等);
+:把知识库交给 memlab;
+
+|memlab|
+:接收知识库, 纳入可召回的范围;
+
+|用户 (宿主 agent)|
+repeat
+  :遇到当前情境 (输入);
+  :向 memlab 提问: 这个输入下我该知道什么;
+
+  |memlab|
+  :在知识库与过往路径中召回相关信息;
+  if (有相关信息?) then (是)
+    :返回相关信息;
+  else (否)
+    :返回空;
+  endif
+
+  |用户 (宿主 agent)|
+  :据此决定并执行动作;
+  :得到结果 (成功或失败);
+  :把原始路径交给 memlab (不做取舍);
+
+  |memlab|
+  :自行维护这条路径\n(取舍, 整理, 使之之后可被召回);
+
+  |用户 (宿主 agent)|
+repeat while (任务未结束?) is (是)
+->否;
+stop
+
+note right
+  解决的三类问题:
+  1 首次情境无先验知识: 召回知识库
+  2 重复情境拿不到纠错经验: 召回过往路径中的失败与纠正
+  3 长任务里零星信息找不回: 召回过往路径
+  不含: 怎么召回 (向量/LLM), 怎么存, 怎么整理
+  用户只交出原始路径, 进一步维护归 memlab
+end note
+@enduml
