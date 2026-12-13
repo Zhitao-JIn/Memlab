@@ -43,10 +43,11 @@ def _collect_imported_modules(file_path: Path) -> set[str]:
 
 
 def test_importing_all_interfaces_and_schemas_does_not_load_anthropic() -> None:
-    """验证导入全部 7 个 interface/schema 与 facade.schemas 后 anthropic 不进入 sys.modules。"""
+    """验证导入全部 7 个 interface/schema 与 facade 契约出口后 anthropic 不进入 sys.modules。"""
     # step 1: 在干净子进程中导入全部公开契约出口，避免同进程其他用例干扰
     modules_to_import = [
         "memlab.prompts",
+        "memlab.facade.interface",
         "memlab.facade.schemas",
         *(f"memlab.{mod}.interface" for mod in BUSINESS_MODULES),
         *(f"memlab.{mod}.schemas" for mod in BUSINESS_MODULES),
@@ -82,18 +83,43 @@ def test_zero_lateral_imports_between_business_modules() -> None:
     assert not violations, "Business module lateral imports detected:\n" + "\n".join(violations)
 
 
-def test_facade_schemas_has_no_direct_business_module_or_sdk_imports() -> None:
-    """AST 扫描确认 facade/schemas 不直接 import 任何业务模块或 anthropic SDK。"""
-    facade_schemas_dir = SRC_MEMLAB_DIR / "facade" / "schemas"
+def test_facade_contracts_have_no_direct_business_module_or_sdk_imports() -> None:
+    """AST 扫描确认 facade 契约目录不直接 import 业务模块或 anthropic SDK。"""
+    contract_dirs = (
+        SRC_MEMLAB_DIR / "facade" / "schemas",
+        SRC_MEMLAB_DIR / "facade" / "interface",
+    )
     forbidden_roots = {f"memlab.{mod}" for mod in BUSINESS_MODULES}
     violations: list[str] = []
-    for py_file in sorted(facade_schemas_dir.rglob("*.py")):
-        for mod_path in _collect_imported_modules(py_file):
-            if mod_path == "anthropic" or mod_path.startswith("anthropic."):
-                violations.append(f"{py_file.name} imports {mod_path}")
-            if any(mod_path == root or mod_path.startswith(f"{root}.") for root in forbidden_roots):
-                violations.append(f"{py_file.name} imports {mod_path}")
-    assert not violations, "Forbidden imports in facade/schemas:\n" + "\n".join(violations)
+    for contract_dir in contract_dirs:
+        for py_file in sorted(contract_dir.rglob("*.py")):
+            for mod_path in _collect_imported_modules(py_file):
+                if mod_path == "anthropic" or mod_path.startswith("anthropic."):
+                    violations.append(f"{py_file.relative_to(SRC_MEMLAB_DIR)} imports {mod_path}")
+                if any(
+                    mod_path == root or mod_path.startswith(f"{root}.") for root in forbidden_roots
+                ):
+                    violations.append(f"{py_file.relative_to(SRC_MEMLAB_DIR)} imports {mod_path}")
+    assert not violations, "Forbidden imports in facade contracts:\n" + "\n".join(violations)
+
+
+def test_facade_interface_and_schemas_do_not_load_implementation() -> None:
+    """验证导入 memlab.facade.interface/schemas 时父包懒加载不急切导入 errors 与业务模块。"""
+    probe_code = (
+        "import importlib, sys\n"
+        "importlib.import_module('memlab.facade.interface')\n"
+        "importlib.import_module('memlab.facade.schemas')\n"
+        "forbidden = ('memlab.facade.errors', 'anthropic')\n"
+        "leaked = [m for m in forbidden if m in sys.modules]\n"
+        "assert not leaked, f'facade errors or SDK leaked on contract import: {leaked}'\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", probe_code],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"facade lazy-load isolation failed:\n{proc.stderr}"
 
 
 def test_trace_interface_import_does_not_load_implementation() -> None:
@@ -168,6 +194,7 @@ def test_public_export_files_only_reexport_and_define_all() -> None:
     """确认所有 schema/interface/prompts 出口文件声明 __all__ 且不直接定义类或函数。"""
     export_modules = [
         "memlab.prompts",
+        "memlab.facade.interface",
         "memlab.facade.schemas",
         *(f"memlab.{mod}.interface" for mod in BUSINESS_MODULES),
         *(f"memlab.{mod}.schemas" for mod in BUSINESS_MODULES),
@@ -188,4 +215,27 @@ def test_public_export_files_only_reexport_and_define_all() -> None:
         ]
         assert not defined_entities, (
             f"{mod_name} __init__.py should only re-export, found: {defined_entities}"
+        )
+
+
+def test_legacy_facade_envelopes_removed_from_exports() -> None:
+    """确认归档旧信封符号已从 memlab.facade.schemas 导出中移除。"""
+    schemas_mod = importlib.import_module("memlab.facade.schemas")
+    legacy_names = (
+        "HostMetadataPair",
+        "HostEventInput",
+        "IngestEventReq",
+        "IngestEventResp",
+        "IngestNoteReq",
+        "IngestNoteResp",
+        "GetEventsReq",
+        "GetEventsResp",
+        "GetInjectionReq",
+        "GetInjectionResp",
+        "RetrieveReq",
+        "RetrieveResp",
+    )
+    for legacy_name in legacy_names:
+        assert not hasattr(schemas_mod, legacy_name), (
+            f"Legacy symbol {legacy_name} should be removed from memlab.facade.schemas"
         )

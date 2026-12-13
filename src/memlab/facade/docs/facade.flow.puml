@@ -1,0 +1,338 @@
+@startuml facade-flow-write-task
+' 对象清单
+'   宿主 (Host Agent): 系统级; 范围: 发起 write_task / write_detail / write_result / query 调用
+'   验证方 (Verifier): 系统级; 范围: dreaming / 用户 / 机械判断, 发起 verify_result 调用
+'   facade (MemoryFacadeProtocol): 边界级; 范围: 入参校验、公开异常抛出、部分成功与只读查询响应返回
+title write_task 独立边界流程\n依据 06 / 07 设计记录与 facade.md v1.0.0
+skinparam defaultFontName "Microsoft YaHei"
+skinparam shadowing false
+
+|宿主 (Host Agent)|
+|验证方 (Verifier)|
+|facade (MemoryFacadeProtocol)|
+
+|宿主 (Host Agent)|
+start
+:构造 WriteTaskReq;
+if (Pydantic 校验通过?) then (否)
+  :捕获 ValidationError;
+  stop
+else (是)
+  :调用 write_task;
+endif
+
+|facade (MemoryFacadeProtocol)|
+if (方法边界字段合法?) then (否)
+  :抛出 FacadeInvalidFieldError;
+  |宿主 (Host Agent)|
+  :接收 FacadeInvalidFieldError;
+  stop
+else (是)
+  |facade (MemoryFacadeProtocol)|
+endif
+
+if (提供 parent_task_id?) then (否)
+else (是)
+  |facade (MemoryFacadeProtocol)|
+  if (父任务存在且为任务记录?) then (否)
+    :抛出 FacadeTaskNotFoundError(field="parent_task_id");
+    |宿主 (Host Agent)|
+    :接收 FacadeTaskNotFoundError;
+    stop
+  else (是)
+    |facade (MemoryFacadeProtocol)|
+  endif
+endif
+
+|facade (MemoryFacadeProtocol)|
+if (任务记录落盘成功?) then (否)
+  :抛出 FacadeWriteError;
+  |宿主 (Host Agent)|
+  :接收 FacadeWriteError;
+  stop
+else (是)
+  |facade (MemoryFacadeProtocol)|
+endif
+
+if (更新状态成功?) then (是)
+  :返回 WriteTaskResp(task_id, usage, error=None);
+  |宿主 (Host Agent)|
+  :接收 WriteTaskResp;
+  stop
+else (否)
+  |facade (MemoryFacadeProtocol)|
+  :返回 WriteTaskResp(task_id, usage, error=STATE_UPDATE_FAILED);
+  |宿主 (Host Agent)|
+  :接收部分成功 WriteTaskResp;
+  stop
+endif
+@enduml
+
+@startuml facade-flow-write-detail
+' 对象清单
+'   宿主 (Host Agent): 系统级; 范围: 发起 write_task / write_detail / write_result / query 调用
+'   验证方 (Verifier): 系统级; 范围: dreaming / 用户 / 机械判断, 发起 verify_result 调用
+'   facade (MemoryFacadeProtocol): 边界级; 范围: 入参校验、公开异常抛出、部分成功与只读查询响应返回
+title write_detail 独立边界流程\n依据 06 / 07 设计记录与 facade.md v1.0.0
+skinparam defaultFontName "Microsoft YaHei"
+skinparam shadowing false
+
+|宿主 (Host Agent)|
+|验证方 (Verifier)|
+|facade (MemoryFacadeProtocol)|
+
+|宿主 (Host Agent)|
+start
+:构造 WriteDetailReq;
+if (Pydantic 校验通过?) then (否)
+  :捕获 ValidationError;
+  stop
+else (是)
+  :调用 write_detail;
+endif
+
+|facade (MemoryFacadeProtocol)|
+if (方法边界字段合法?) then (否)
+  :抛出 FacadeInvalidFieldError;
+  |宿主 (Host Agent)|
+  :接收 FacadeInvalidFieldError;
+  stop
+else (是)
+  |facade (MemoryFacadeProtocol)|
+endif
+
+if (task_id 存在且为任务记录?) then (否)
+  :抛出 FacadeTaskNotFoundError(field="task_id");
+  |宿主 (Host Agent)|
+  :接收 FacadeTaskNotFoundError;
+  stop
+else (是)
+  |facade (MemoryFacadeProtocol)|
+endif
+
+if (细节记录落盘成功?) then (否)
+  :抛出 FacadeWriteError;
+  |宿主 (Host Agent)|
+  :接收 FacadeWriteError;
+  stop
+else (是)
+  |facade (MemoryFacadeProtocol)|
+  :返回 WriteDetailResp(accepted=True);
+  |宿主 (Host Agent)|
+  :接收 WriteDetailResp;
+  stop
+endif
+@enduml
+
+@startuml facade-flow-write-result
+' 对象清单
+'   宿主 (Host Agent): 系统级; 范围: 发起 write_task / write_detail / write_result / query 调用
+'   验证方 (Verifier): 系统级; 范围: dreaming / 用户 / 机械判断, 发起 verify_result 调用
+'   facade (MemoryFacadeProtocol): 边界级; 范围: 入参校验、公开异常抛出、部分成功与只读查询响应返回
+title write_result 独立边界流程\n依据 06 / 07 设计记录与 facade.md v1.0.0
+skinparam defaultFontName "Microsoft YaHei"
+skinparam shadowing false
+
+|宿主 (Host Agent)|
+|验证方 (Verifier)|
+|facade (MemoryFacadeProtocol)|
+
+|宿主 (Host Agent)|
+start
+:构造 WriteResultReq;
+if (Pydantic 校验通过?) then (否)
+  :捕获 ValidationError;
+  stop
+else (是)
+  :调用 write_result;
+endif
+
+|facade (MemoryFacadeProtocol)|
+if (方法边界字段合法?) then (否)
+  :抛出 FacadeInvalidFieldError;
+  |宿主 (Host Agent)|
+  :接收 FacadeInvalidFieldError;
+  stop
+else (是)
+  |facade (MemoryFacadeProtocol)|
+endif
+
+if (task_id 存在且为任务记录?) then (否)
+  :抛出 FacadeTaskNotFoundError(field="task_id");
+  |宿主 (Host Agent)|
+  :接收 FacadeTaskNotFoundError;
+  stop
+else (是)
+  |facade (MemoryFacadeProtocol)|
+endif
+
+if (估计结果记录落盘成功?) then (否)
+  :抛出 FacadeWriteError;
+  |宿主 (Host Agent)|
+  :接收 FacadeWriteError;
+  stop
+else (是)
+  |facade (MemoryFacadeProtocol)|
+endif
+
+if (记笔记成功?) then (否)
+  :返回 WriteResultResp(accepted=True, usage, error=NOTE_WRITE_FAILED);
+  |宿主 (Host Agent)|
+  :接收部分成功 WriteResultResp;
+  stop
+else (是)
+  |facade (MemoryFacadeProtocol)|
+endif
+
+if (更新索引成功?) then (否)
+  :返回 WriteResultResp(accepted=True, usage, error=INDEX_UPDATE_FAILED);
+  |宿主 (Host Agent)|
+  :接收部分成功 WriteResultResp;
+  stop
+else (是)
+  |facade (MemoryFacadeProtocol)|
+endif
+
+if (更新状态成功?) then (是)
+  :返回 WriteResultResp(accepted=True, usage, error=None);
+  |宿主 (Host Agent)|
+  :接收 WriteResultResp;
+  stop
+else (否)
+  |facade (MemoryFacadeProtocol)|
+  :返回 WriteResultResp(accepted=True, usage, error=STATE_UPDATE_FAILED);
+  |宿主 (Host Agent)|
+  :接收部分成功 WriteResultResp;
+  stop
+endif
+@enduml
+
+@startuml facade-flow-verify-result
+' 对象清单
+'   宿主 (Host Agent): 系统级; 范围: 发起 write_task / write_detail / write_result / query 调用
+'   验证方 (Verifier): 系统级; 范围: dreaming / 用户 / 机械判断, 发起 verify_result 调用
+'   facade (MemoryFacadeProtocol): 边界级; 范围: 入参校验、公开异常抛出、部分成功与只读查询响应返回
+title verify_result 独立边界流程\n依据 06 / 07 设计记录与 facade.md v1.0.0
+skinparam defaultFontName "Microsoft YaHei"
+skinparam shadowing false
+
+|宿主 (Host Agent)|
+|验证方 (Verifier)|
+|facade (MemoryFacadeProtocol)|
+
+|验证方 (Verifier)|
+start
+:构造 VerifyResultReq;
+if (Pydantic 校验通过?) then (否)
+  :捕获 ValidationError;
+  stop
+else (是)
+  :调用 verify_result;
+endif
+
+|facade (MemoryFacadeProtocol)|
+if (方法边界字段合法?) then (否)
+  :抛出 FacadeInvalidFieldError;
+  |验证方 (Verifier)|
+  :接收 FacadeInvalidFieldError;
+  stop
+else (是)
+  |facade (MemoryFacadeProtocol)|
+endif
+
+if (task_id 存在且为任务记录?) then (否)
+  :抛出 FacadeTaskNotFoundError(field="task_id");
+  |验证方 (Verifier)|
+  :接收 FacadeTaskNotFoundError;
+  stop
+else (是)
+  |facade (MemoryFacadeProtocol)|
+endif
+
+if (验证结果记录落盘成功?) then (否)
+  :抛出 FacadeWriteError;
+  |验证方 (Verifier)|
+  :接收 FacadeWriteError;
+  stop
+else (是)
+  |facade (MemoryFacadeProtocol)|
+endif
+
+if (记笔记成功?) then (否)
+  :返回 VerifyResultResp(accepted=True, usage, error=NOTE_WRITE_FAILED);
+  |验证方 (Verifier)|
+  :接收部分成功 VerifyResultResp;
+  stop
+else (是)
+  |facade (MemoryFacadeProtocol)|
+endif
+
+if (更新索引成功?) then (是)
+  :返回 VerifyResultResp(accepted=True, usage, error=None);
+  |验证方 (Verifier)|
+  :接收 VerifyResultResp;
+  stop
+else (否)
+  |facade (MemoryFacadeProtocol)|
+  :返回 VerifyResultResp(accepted=True, usage, error=INDEX_UPDATE_FAILED);
+  |验证方 (Verifier)|
+  :接收部分成功 VerifyResultResp;
+  stop
+endif
+@enduml
+
+@startuml facade-flow-query
+' 对象清单
+'   宿主 (Host Agent): 系统级; 范围: 发起 write_task / write_detail / write_result / query 调用
+'   验证方 (Verifier): 系统级; 范围: dreaming / 用户 / 机械判断, 发起 verify_result 调用
+'   facade (MemoryFacadeProtocol): 边界级; 范围: 入参校验、公开异常抛出、部分成功与只读查询响应返回
+title query 独立边界流程\n依据 06 / 07 设计记录与 facade.md v1.0.0
+skinparam defaultFontName "Microsoft YaHei"
+skinparam shadowing false
+
+|宿主 (Host Agent)|
+|验证方 (Verifier)|
+|facade (MemoryFacadeProtocol)|
+
+|宿主 (Host Agent)|
+start
+:构造 QueryReq;
+if (Pydantic 校验通过?) then (否)
+  :捕获 ValidationError;
+  stop
+else (是)
+  :调用 query;
+endif
+
+|facade (MemoryFacadeProtocol)|
+if (方法边界字段合法?) then (否)
+  :抛出 FacadeInvalidFieldError;
+  |宿主 (Host Agent)|
+  :接收 FacadeInvalidFieldError;
+  stop
+else (是)
+  |facade (MemoryFacadeProtocol)|
+endif
+
+if (只读召回执行成功?) then (否)
+  :返回 QueryResp(answer="", usage, error=QUERY_FAILED);
+  |宿主 (Host Agent)|
+  :接收失败 QueryResp;
+  stop
+else (是)
+  |facade (MemoryFacadeProtocol)|
+endif
+
+if (有相关信息?) then (是)
+  :返回 QueryResp(answer=召回文本, usage, error=None);
+  |宿主 (Host Agent)|
+  :接收 QueryResp;
+  stop
+else (否)
+  |facade (MemoryFacadeProtocol)|
+  :返回 QueryResp(answer="", usage, error=None);
+  |宿主 (Host Agent)|
+  :接收空 QueryResp;
+  stop
+endif
+@enduml
