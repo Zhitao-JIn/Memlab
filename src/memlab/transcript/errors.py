@@ -2,20 +2,46 @@
 
 from __future__ import annotations
 
-from memlab.errors import MemlabError
 
-
-class TranscriptStoreError(MemlabError):
+class TranscriptStoreError(Exception):
     """transcript 存储失败的可捕获基类。"""
 
     def __init__(self, message: str, *, code: str = "TRANSCRIPT_STORE_ERROR") -> None:
         """初始化 transcript 存储错误。
 
+        承诺:
+            构造携带非空错误说明与稳定错误码的存储异常实例。
+        失败:
+            message 或 code 为空或非字符串时触发 AssertionError。
+        前置:
+            message 与 code 均为非空白字符串。
+
         参数:
             message: 面向调用方与账本的可读错误说明。
             code: 机器可归类统计的稳定错误码。
         """
-        super().__init__(message, code=code)
+        assert isinstance(message, str) and message.strip(), "message must be a non-empty string"
+        assert isinstance(code, str) and code.strip(), "code must be a non-empty string"
+        super().__init__(message)
+        self.message = message
+        self.code = code
+
+
+class RecordFormatError(ValueError):
+    """JSONL 行格式或布局校验失败（内部异常，由存储入口翻译为 TranscriptStoreError）。"""
+
+    def __init__(self, message: str, *, line_no: int | None = None) -> None:
+        """初始化记录格式错误并附带可选 1-based 行号。
+
+        承诺:
+            记录格式校验失败说明及可选的 1-based 行号供存储诊断日志使用。
+        失败:
+            无额外预期内失败。
+        前置:
+            message 为错误说明字符串；line_no 为正整数或 None。
+        """
+        super().__init__(message)
+        self.line_no = line_no
 
 
 class TranscriptTaskNotFoundError(TranscriptStoreError):

@@ -1,19 +1,22 @@
-' 对象清单（流程图，范围：transcript 存储协议与 SQLite 实现交互）
+' 对象清单（流程图，范围：transcript 存储协议与 JSONL 实现交互）
 ' - Caller           抽象级别：模块外部调用方  范围：宿主或上层适配层
-' - TranscriptStore  抽象级别：模块存储能力    范围：TranscriptStoreProtocol（transcript/interface/protocol.py）与 SqliteTranscriptStore（transcript/sqlite_store.py）
+' - TranscriptStore  抽象级别：模块存储能力    范围：TranscriptStoreProtocol（transcript/interface/protocol.py）与 JsonlTranscriptStore（transcript/jsonl_store.py）
 @startuml transcript_flow
 |Caller|
 start
-if (调用操作?) then (构造 SqliteTranscriptStore)
-  :传入 db_path (str | Path);
+if (调用操作?) then (构造 JsonlTranscriptStore)
+  :传入 root_dir (str | Path);
   |TranscriptStore|
-  if (打开数据库并初始化表与索引成功?) then (是)
+  :解析根目录绝对路径;
+  :创建或校验根目录;
+  if (根目录可用?) then (是)
     :返回可用存储实例;
     |Caller|
     :持有 TranscriptStore;
   else (否)
     |TranscriptStore|
-    :回滚并翻译为 TranscriptStoreError;
+    :记录失败诊断日志;
+    :抛出 TranscriptStoreError;
     |Caller|
     :捕获 TranscriptStoreError;
   endif
@@ -21,65 +24,94 @@ elseif (append)
   |Caller|
   :传入待写入 TranscriptEvent;
   |TranscriptStore|
-  if (开启 BEGIN IMMEDIATE 写事务成功?) then (是)
-    if (引用任务/父任务存在且为 task?) then (是)
-      if (detail/result 提供 scope 时与任务一致?) then (是)
-        :分配 UUID event_id、递增 seq 并补齐 scope/occurred_at;
-        if (写入记录并提交 COMMIT 成功?) then (是)
-          :返回已写入 TranscriptEvent;
-          |Caller|
-          :接收已写入 TranscriptEvent;
-        else (否)
-          |TranscriptStore|
-          :执行 ROLLBACK 并抛出 TranscriptStoreError;
-          |Caller|
-          :捕获 TranscriptStoreError;
-        endif
-      else (否)
-        |TranscriptStore|
-        :执行 ROLLBACK 并抛出 TranscriptScopeMismatchError;
+  :获取进程内锁;
+  if (event.kind == task?) then (是)
+    if (提供 parent_task_id?) then (是)
+      if (父任务 UUID 合法且文件存在?) then (否)
+        :抛出 TranscriptTaskNotFoundError;
         |Caller|
-        :捕获 TranscriptScopeMismatchError;
+        :捕获 TranscriptTaskNotFoundError;
+        stop
+      elseif (父任务文件整份校验通过?) then (否)
+        |TranscriptStore|
+        :记录失败诊断日志;
+        :抛出 TranscriptStoreError;
+        |Caller|
+        :捕获 TranscriptStoreError;
+        stop
       endif
+    endif
+    |TranscriptStore|
+    :生成 UUID event_id;
+    :设置 seq=0;
+    if (排他创建任务 JSONL 并写入成功?) then (是)
+      :返回已写入 TranscriptEvent;
+      |Caller|
+      :接收已写入 TranscriptEvent;
     else (否)
       |TranscriptStore|
-      :执行 ROLLBACK 并抛出 TranscriptTaskNotFoundError;
+      :记录失败诊断日志;
+      :抛出 TranscriptStoreError;
+      |Caller|
+      :捕获 TranscriptStoreError;
+    endif
+  else (detail / result)
+    |TranscriptStore|
+    if (task_id UUID 合法且文件存在?) then (否)
+      :抛出 TranscriptTaskNotFoundError;
       |Caller|
       :捕获 TranscriptTaskNotFoundError;
+      stop
+    elseif (任务文件整份校验通过?) then (否)
+      |TranscriptStore|
+      :记录失败诊断日志;
+      :抛出 TranscriptStoreError;
+      |Caller|
+      :捕获 TranscriptStoreError;
+      stop
+    elseif (提供 scope 时与任务一致?) then (否)
+      |TranscriptStore|
+      :抛出 TranscriptScopeMismatchError;
+      |Caller|
+      :捕获 TranscriptScopeMismatchError;
+      stop
     endif
-  else (否)
     |TranscriptStore|
-    :抛出 TranscriptStoreError;
-    |Caller|
-    :捕获 TranscriptStoreError;
+    :生成 UUID event_id;
+    :设置 seq=物理行号;
+    if (追加写入任务 JSONL 成功?) then (是)
+      :返回已写入 TranscriptEvent;
+      |Caller|
+      :接收已写入 TranscriptEvent;
+    else (否)
+      |TranscriptStore|
+      :记录失败诊断日志;
+      :抛出 TranscriptStoreError;
+      |Caller|
+      :捕获 TranscriptStoreError;
+    endif
   endif
 else (list_by_task)
   |Caller|
   :传入 task_id;
   |TranscriptStore|
-  if (开启读取快照事务成功?) then (是)
-    if (task_id 存在且为 task?) then (是)
-      if (按 seq 升序读取并校验全部直属记录成功?) then (是)
-        :提交读事务并返回 list[TranscriptEvent];
-        |Caller|
-        :接收 list[TranscriptEvent];
-      else (否)
-        |TranscriptStore|
-        :执行 ROLLBACK 并抛出 TranscriptStoreError;
-        |Caller|
-        :捕获 TranscriptStoreError;
-      endif
-    else (否)
-      |TranscriptStore|
-      :执行 ROLLBACK 并抛出 TranscriptTaskNotFoundError;
-      |Caller|
-      :捕获 TranscriptTaskNotFoundError;
-    endif
-  else (否)
+  :获取进程内锁;
+  if (task_id UUID 合法且文件存在?) then (否)
+    :抛出 TranscriptTaskNotFoundError;
+    |Caller|
+    :捕获 TranscriptTaskNotFoundError;
+  elseif (任务文件校验与解码成功?) then (否)
     |TranscriptStore|
+    :记录失败诊断日志;
     :抛出 TranscriptStoreError;
     |Caller|
     :捕获 TranscriptStoreError;
+  else (是)
+    |TranscriptStore|
+    :校验返回列表 postcondition;
+    :返回 list[TranscriptEvent];
+    |Caller|
+    :接收 list[TranscriptEvent];
   endif
 endif
 stop

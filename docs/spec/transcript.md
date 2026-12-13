@@ -1,20 +1,21 @@
-版本：v3.0.0
-摘要：transcript 模块 3.0 契约改版与 SQLite 存储实现：移除未使用的 get 与 list_by_scope，新增 SqliteTranscriptStore 导出、事务与重开一致性约定。
+版本：v4.0.0
+摘要：transcript 模块 4.0 契约：迁移模型导出路径至 schemas、TranscriptStoreError 独立继承 Exception、用 JsonlTranscriptStore 替换 SqliteTranscriptStore 并明确单进程写入前提。
 
 # transcript 模块 spec
 
-## 变更说明（v2.0.0 -> v3.0.0）
-- **不兼容改版**：`TranscriptStoreProtocol` 移除 `get` 与 `list_by_scope`（及其排序与筛选约定），仅保留 `append` 与 `list_by_task`。
-- **新增实现与导出**：`memlab.transcript` 根出口懒加载导出 `SqliteTranscriptStore`；明确数据库路径、事务边界、并发追加、重开一致性与异常翻译约定。
-- **文档同步**：同步 `MetadataPair` 与 `TranscriptEvent.metadata` 的用途说明，保留全部模型字段与校验逻辑不变。
+## 变更说明（v3.0.0 -> v4.0.0）
+- **不兼容路径迁移**：`memlab.transcript.schema` 迁移至 `memlab.transcript.schemas`。
+- **独立错误根**：`TranscriptStoreError` 直接继承 `Exception`（不再继承已移除的 `MemlabError`），保留 `message` 与 `code`。
+- **存储实现替换**：用 `JsonlTranscriptStore` 替换 `SqliteTranscriptStore`；每任务独占 `<根目录>/<task_id>.jsonl`，`seq` 等于从 0 起物理行号，只追加，不迁移旧 SQLite 数据。
+- **并发前提**：同一根目录同一时间仅支持单个进程写入，同实例多线程追加保持 `seq` 唯一连续；不支持多进程并发写入。
 
 ## 对外契约
 
 ### 1. 导出路径
-- `memlab.transcript.schema`：`MetadataPair`、`TranscriptEvent`
+- `memlab.transcript.schemas`：`MetadataPair`、`TranscriptEvent`
 - `memlab.transcript.interface`：`TranscriptStoreProtocol`
-- `memlab.transcript`（根出口懒加载）：`SqliteTranscriptStore`、`TranscriptStoreError`、`TranscriptTaskNotFoundError`、`TranscriptScopeMismatchError`
-- 隔离约束：单独导入 `memlab.transcript.interface` 或 `memlab.transcript.schema` 时，`memlab.transcript.sqlite_store` 与 `memlab.transcript.errors` 不得进入 `sys.modules`。
+- `memlab.transcript`（根出口懒加载）：`JsonlTranscriptStore`、`TranscriptStoreError`、`TranscriptTaskNotFoundError`、`TranscriptScopeMismatchError`
+- 隔离约束：单独导入 `memlab.transcript.interface` 或 `memlab.transcript.schemas` 时，`memlab.transcript.jsonl_store`、`memlab.transcript.jsonl_records` 与 `memlab.transcript.errors` 不得进入 `sys.modules`。
 
 ### 2. 数据契约（`TranscriptEvent`）
 - 不可变 Pydantic 模型（`frozen=True`），同一模型同时表示待写入记录与已写入记录。
@@ -40,7 +41,7 @@
   - 拒绝仅补齐 `event_id` 或 `seq` 其中一项的记录；缺项、混填、禁填与非法取值均抛出 Pydantic `ValidationError`。
 
 ### 3. 具名错误
-- `TranscriptStoreError(MemlabError)`：模块存储失败捕获基类。底层 `sqlite3` 错误与读回记录的反序列化/校验失败统一翻译为此错误，不向外穿透。
+- `TranscriptStoreError(Exception)`：模块存储失败捕获基类，始终携带 `message: str` 与 `code: str`。底层 I/O 错误、损坏/半行及读回记录的反序列化/校验失败统一翻译为此错误，不向外穿透。
 - `TranscriptTaskNotFoundError(TranscriptStoreError)`：`append` 引用的 `task_id` 或 `parent_task_id` 不存在或指向非 `task` 记录，或 `list_by_task` 的 `task_id` 不存在或未指向 `task` 记录时抛出；携带 `task_id` 属性。
 - `TranscriptScopeMismatchError(TranscriptStoreError)`：`detail` 或 `result` 在写入前提供了 `scope` 且与所属任务的 `scope` 不一致时抛出；携带 `task_id`、`provided_scope`、`task_scope` 属性。
 
@@ -54,10 +55,13 @@
   - 失败：`task_id` 不存在或未指向 `task` 记录时抛出 `TranscriptTaskNotFoundError`；底层存储读取或解析失败时抛出 `TranscriptStoreError`。
   - 前置：`task_id` 为非空字符串。
 
-### 5. SQLite 存储实现（`SqliteTranscriptStore`）
-- 构造与路径：`SqliteTranscriptStore(db_path: str | pathlib.Path)` 接受文件系统上的 SQLite 数据库路径，父目录由调用方准备。构造时初始化所需的表和索引，可重复打开同一数据库并保留已有记录。不提供修改与删除操作。
-- 事务与并发：引用检查、作用域检查、`seq` 分配和写入在同一写事务（`BEGIN IMMEDIATE`）内完成，失败时回滚；同一数据库文件上的并发追加遵守任务内 `seq` 唯一且严格递增的约定。`list_by_task` 在同一读取快照中确认任务存在并查询直属记录。
-- 重开一致性：重新打开数据库后，读回记录的全部字段与写入时一致，包括 `metadata` 顺序、`payload_json` 与显式提供的 `occurred_at`。
+### 5. JSONL 存储实现（`JsonlTranscriptStore`）
+- 构造与根目录：`JsonlTranscriptStore(root_dir: str | pathlib.Path)` 将根目录解析为绝对路径，目录缺失时自动创建；无法创建或目标已存在但不是目录时抛出 `TranscriptStoreError`。不提供修改与删除操作，也不迁移旧的 SQLite 数据。
+- 文件布局与写入：每个任务以自身 `event_id` 为任务 ID，独占 `<根目录>/<task_id>.jsonl`（UTF-8 编码，每条记录占一行且以 `\n` 结尾）。首行必须是该任务的 `task` 记录且 `seq=0`；`detail` 与 `result` 追加到所属任务文件，`seq` 等于从 `0` 开始的物理行号。子任务校验父任务文件后排他创建自己的任务文件，独立从 `0` 计序。
+- 路径与引用校验：`list_by_task` 的 `task_id`、子记录的 `task_id` 与子任务的 `parent_task_id` 必须在构造文件路径前校验为规范 UUID 字符串，非法格式或目标文件缺失均抛出 `TranscriptTaskNotFoundError`；拒绝符号链接、目录或其他非普通文件作为任务文件，确保路径不越出根目录。
+- 并发前提：假设同一根目录同一时间只有一个进程写入（**不支持多进程写入**）。使用进程内锁保护引用检查、文件校验、行号分配、追加与同进程读取，确保同一实例内多线程追加得到唯一且连续的 `seq`，且读取不会读到线程正在写入的半行。
+- 损坏与半行处理：读取以及向已有文件追加前校验整份相关任务文件（创建子任务前同样校验父任务文件）。空文件、空行、非法 UTF-8、非法 JSON 或事件、末行缺少换行、首行任务与文件名不符，以及后续行的 `kind`/`task_id`/`scope`/`seq` 与布局不符，均抛出 `TranscriptStoreError` 且保持既有文件字节不变。若 I/O 失败留下残缺行，后续读取与追加均按损坏拒绝，不接着写。
+- 重开一致性：重新创建存储实例后，读回记录的全部字段与写入时一致，包括 `metadata` 顺序、`payload_json` 与显式提供的 `occurred_at`（含固定偏移、`ZoneInfo` 与 `fold`）。
 
 ## 非目标
 - 只读文件视图及其任务枚举接口（归属后续视图卡）。

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from memlab.transcript.schema import TranscriptEvent
+from memlab.transcript.schemas import TranscriptEvent
 
 
 class TranscriptStoreProtocol(Protocol):

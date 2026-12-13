@@ -46,11 +46,10 @@ def test_importing_all_interfaces_and_schemas_does_not_load_anthropic() -> None:
     """验证导入全部 7 个 interface/schema 与 facade.schemas 后 anthropic 不进入 sys.modules。"""
     # step 1: 在干净子进程中导入全部公开契约出口，避免同进程其他用例干扰
     modules_to_import = [
-        "memlab.errors",
         "memlab.prompts",
         "memlab.facade.schemas",
         *(f"memlab.{mod}.interface" for mod in BUSINESS_MODULES),
-        *(f"memlab.{mod}.schema" for mod in BUSINESS_MODULES),
+        *(f"memlab.{mod}.schemas" for mod in BUSINESS_MODULES),
     ]
     probe_code = (
         "import importlib, sys\n"
@@ -116,15 +115,19 @@ def test_trace_interface_import_does_not_load_implementation() -> None:
 
 
 def test_transcript_interface_import_does_not_load_implementation() -> None:
-    """验证导入 memlab.transcript.interface/schema 时不急切导入 SQLite 实现与错误模块。"""
+    """验证导入 memlab.transcript.interface/schemas 时不急切导入 JSONL 实现与错误模块。"""
     probe_code = (
         "import importlib, sys\n"
         "importlib.import_module('memlab.transcript.interface')\n"
-        "importlib.import_module('memlab.transcript.schema')\n"
-        "forbidden = ('memlab.transcript.sqlite_store', 'memlab.transcript.errors')\n"
+        "importlib.import_module('memlab.transcript.schemas')\n"
+        "forbidden = (\n"
+        "    'memlab.transcript.jsonl_store',\n"
+        "    'memlab.transcript.jsonl_records',\n"
+        "    'memlab.transcript.errors',\n"
+        ")\n"
         "leaked = [m for m in forbidden if m in sys.modules]\n"
         "assert not leaked, (\n"
-        "    f'transcript implementation leaked on interface/schema import: {leaked}'\n"
+        "    f'transcript implementation leaked on interface/schemas import: {leaked}'\n"
         ")\n"
     )
     proc = subprocess.run(
@@ -137,19 +140,20 @@ def test_transcript_interface_import_does_not_load_implementation() -> None:
 
 
 def test_llm_interface_import_does_not_load_implementation() -> None:
-    """验证导入 memlab.llm.interface/schema 时不急切导入具体实现、错误模块与 SDK。"""
+    """验证导入 memlab.llm.interface/schemas 时不急切导入具体实现、错误模块与 SDK。"""
     probe_code = (
         "import importlib, sys\n"
         "importlib.import_module('memlab.llm.interface')\n"
-        "importlib.import_module('memlab.llm.schema')\n"
+        "importlib.import_module('memlab.llm.schemas')\n"
         "forbidden = (\n"
         "    'memlab.llm.anthropic_tool_runner',\n"
+        "    'memlab.llm.anthropic_response',\n"
         "    'memlab.llm.fake_llm_runner',\n"
         "    'memlab.llm.errors',\n"
         "    'anthropic',\n"
         ")\n"
         "leaked = [m for m in forbidden if m in sys.modules]\n"
-        "assert not leaked, f'llm implementation leaked on interface/schema import: {leaked}'\n"
+        "assert not leaked, f'llm implementation leaked on interface/schemas import: {leaked}'\n"
     )
     proc = subprocess.run(
         [sys.executable, "-c", probe_code],
@@ -166,7 +170,7 @@ def test_public_export_files_only_reexport_and_define_all() -> None:
         "memlab.prompts",
         "memlab.facade.schemas",
         *(f"memlab.{mod}.interface" for mod in BUSINESS_MODULES),
-        *(f"memlab.{mod}.schema" for mod in BUSINESS_MODULES),
+        *(f"memlab.{mod}.schemas" for mod in BUSINESS_MODULES),
     ]
     for mod_name in export_modules:
         mod = importlib.import_module(mod_name)

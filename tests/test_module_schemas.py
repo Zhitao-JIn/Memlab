@@ -10,13 +10,12 @@ import pytest
 from pydantic import BaseModel, ValidationError
 
 import memlab.transcript as transcript_pkg
-from memlab.errors import MemlabError
-from memlab.injection.schema import InjectionView
-from memlab.llm.schema import RunnerOutput, RunnerUsage
-from memlab.notes.schema import NoteMeta
-from memlab.relation.schema import RelationRecord
-from memlab.representation.schema import WikiLink
-from memlab.trace.schema import (
+from memlab.injection.schemas import InjectionView
+from memlab.llm.schemas import RunnerOutput, RunnerUsage
+from memlab.notes.schemas import NoteMeta
+from memlab.relation.schemas import RelationRecord
+from memlab.representation.schemas import WikiLink
+from memlab.trace.schemas import (
     TRACE_ENTRY_ADAPTER,
     BaseTraceEntry,
     EventIngestTrace,
@@ -26,13 +25,13 @@ from memlab.trace.schema import (
     TraceMetadataPair,
 )
 from memlab.transcript import (
-    SqliteTranscriptStore,
+    JsonlTranscriptStore,
     TranscriptScopeMismatchError,
     TranscriptStoreError,
     TranscriptTaskNotFoundError,
 )
 from memlab.transcript.interface import TranscriptStoreProtocol
-from memlab.transcript.schema import MetadataPair, TranscriptEvent
+from memlab.transcript.schemas import MetadataPair, TranscriptEvent
 
 SAMPLE_TS = datetime(2026, 4, 1, 12, 30, 0, tzinfo=UTC)
 
@@ -237,12 +236,12 @@ def test_metadata_pair_and_transcript_event_contracts() -> None:
 def test_transcript_errors_and_protocol_exports() -> None:
     """验证 transcript 具名错误导出、继承关系、属性及存储协议签名。"""
     assert set(transcript_pkg.__all__) == {
-        "SqliteTranscriptStore",
+        "JsonlTranscriptStore",
         "TranscriptScopeMismatchError",
         "TranscriptStoreError",
         "TranscriptTaskNotFoundError",
     }
-    assert transcript_pkg.SqliteTranscriptStore is SqliteTranscriptStore
+    assert transcript_pkg.JsonlTranscriptStore is JsonlTranscriptStore
     assert transcript_pkg.TranscriptStoreError is TranscriptStoreError
     assert transcript_pkg.TranscriptTaskNotFoundError is TranscriptTaskNotFoundError
     assert transcript_pkg.TranscriptScopeMismatchError is TranscriptScopeMismatchError
@@ -252,7 +251,7 @@ def test_transcript_errors_and_protocol_exports() -> None:
 
     not_found = TranscriptTaskNotFoundError("task-404", "missing")
     assert isinstance(not_found, TranscriptStoreError)
-    assert isinstance(not_found, MemlabError)
+    assert isinstance(not_found, Exception)
     assert not_found.task_id == "task-404"
     assert not_found.code == "TRANSCRIPT_TASK_NOT_FOUND"
 

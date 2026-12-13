@@ -1,4 +1,4 @@
-"""transcript 模块出口（对重实现与错误懒加载，不重复导出 schema / interface）。"""
+"""transcript 模块出口（对重实现与错误懒加载，不重复导出 schemas / interface）。"""
 
 from __future__ import annotations
 
@@ -11,19 +11,19 @@ if TYPE_CHECKING:
         TranscriptStoreError,
         TranscriptTaskNotFoundError,
     )
-    from memlab.transcript.sqlite_store import SqliteTranscriptStore
+    from memlab.transcript.jsonl_store import JsonlTranscriptStore
 
     __dict__: dict[str, object]
 
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
-    "SqliteTranscriptStore": ("memlab.transcript.sqlite_store", "SqliteTranscriptStore"),
+    "JsonlTranscriptStore": ("memlab.transcript.jsonl_store", "JsonlTranscriptStore"),
     "TranscriptScopeMismatchError": ("memlab.transcript.errors", "TranscriptScopeMismatchError"),
     "TranscriptStoreError": ("memlab.transcript.errors", "TranscriptStoreError"),
     "TranscriptTaskNotFoundError": ("memlab.transcript.errors", "TranscriptTaskNotFoundError"),
 }
 
 __all__ = [
-    "SqliteTranscriptStore",
+    "JsonlTranscriptStore",
     "TranscriptScopeMismatchError",
     "TranscriptStoreError",
     "TranscriptTaskNotFoundError",
@@ -31,7 +31,7 @@ __all__ = [
 
 
 def __getattr__(name: str) -> object:
-    """按需懒加载 transcript 具名错误并写回模块缓存。"""
+    """按需懒加载 transcript 存储实现（JsonlTranscriptStore）与具名错误并写回模块缓存。"""
     target = _LAZY_EXPORTS.get(name)
     if target is None:
         raise AttributeError(f"module 'memlab.transcript' has no attribute {name!r}")

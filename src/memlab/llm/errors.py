@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from memlab.errors import MemlabError
-from memlab.llm.schema import RunnerUsage
+from memlab.llm.schemas import RunnerUsage
 
 
-class RunnerError(MemlabError):
+class RunnerError(Exception):
     """llm 工具循环失败的可捕获基类，始终携带已消耗用量。"""
 
     def __init__(
@@ -18,13 +17,24 @@ class RunnerError(MemlabError):
     ) -> None:
         """初始化 runner 具名错误。
 
+        承诺:
+            构造携带非空错误说明、稳定错误码与累计用量的 runner 异常实例。
+        失败:
+            message 或 code 为空或非字符串，或 usage 非 RunnerUsage 时触发 AssertionError。
+        前置:
+            message 与 code 均为非空白字符串，usage 为 RunnerUsage 实例。
+
         参数:
             message: 面向调用方的可读错误说明（非空字符串）。
             usage: 失败发生时已累计的模型用量与耗时。
             code: 机器可归类统计的稳定错误码。
         """
+        assert isinstance(message, str) and message.strip(), "message must be a non-empty string"
+        assert isinstance(code, str) and code.strip(), "code must be a non-empty string"
         assert isinstance(usage, RunnerUsage), "usage must be a RunnerUsage"
-        super().__init__(message, code=code)
+        super().__init__(message)
+        self.message = message
+        self.code = code
         self.usage = usage
 
 

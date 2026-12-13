@@ -1,19 +1,17 @@
 ' 对象清单（数据流图，与 transcript.flow.puml 的清单一致）
 ' - Caller           抽象级别：模块外部调用方  范围：宿主或上层适配层
-' - TranscriptStore  抽象级别：模块存储能力    范围：TranscriptStoreProtocol（transcript/interface/protocol.py）与 SqliteTranscriptStore（transcript/sqlite_store.py）
+' - TranscriptStore  抽象级别：模块存储能力    范围：TranscriptStoreProtocol（transcript/interface/protocol.py）与 JsonlTranscriptStore（transcript/jsonl_store.py）
 @startuml transcript_dataflow
 left to right direction
 rectangle "Caller\n(模块外部调用方)" as Caller
-rectangle "TranscriptStore\n(模块存储协议与 SQLite 实现)" as TranscriptStore
+rectangle "TranscriptStore\n(模块存储协议与 JSONL 实现)" as TranscriptStore
 
-Caller --> TranscriptStore : 构造: str | Path\n裁剪：非空数据库文件路径（父目录由调用方准备）
-TranscriptStore --> Caller : 构造结果: SqliteTranscriptStore | TranscriptStoreError\n裁剪：初始化表与索引，保留已有记录
-
+Caller --> TranscriptStore : 构造: str | Path\n裁剪：非空根目录路径（缺失时自动创建，仅支持单进程写入）
+TranscriptStore --> Caller : 构造结果: JsonlTranscriptStore | TranscriptStoreError\n裁剪：解析为绝对路径并保留既有任务文件
 Caller --> TranscriptStore : append: TranscriptEvent\n裁剪：待写入状态（event_id/seq 为 None，按 kind 校验字段）
-TranscriptStore --> Caller : append 返回: TranscriptEvent\n裁剪：同一写事务内补齐 event_id/seq/scope/occurred_at 的已写入记录
-TranscriptStore --> Caller : append 失败: TranscriptTaskNotFoundError | TranscriptScopeMismatchError | TranscriptStoreError\n裁剪：失败时回滚事务且不追加记录
-
-Caller --> TranscriptStore : list_by_task: str\n裁剪：非空 task_id
-TranscriptStore --> Caller : list_by_task 返回: list[TranscriptEvent]\n裁剪：同一快照内仅返回任务本身与直属 detail/result，按 seq 升序
-TranscriptStore --> Caller : list_by_task 失败: TranscriptTaskNotFoundError | TranscriptStoreError\n裁剪：任务不存在或行数据损坏时回滚并抛错
+TranscriptStore --> Caller : append 返回: TranscriptEvent\n裁剪：补齐 event_id/seq/scope/occurred_at 的已写入记录（写入 <task_id>.jsonl）
+TranscriptStore --> Caller : append 失败: TranscriptTaskNotFoundError | TranscriptScopeMismatchError | TranscriptStoreError\n裁剪：校验失败或损坏时拒绝写入且保持已有文件字节不变
+Caller --> TranscriptStore : list_by_task: str\n裁剪：非空规范 UUID task_id
+TranscriptStore --> Caller : list_by_task 返回: list[TranscriptEvent]\n裁剪：返回任务本身与直属 detail/result，按物理行号 seq 升序
+TranscriptStore --> Caller : list_by_task 失败: TranscriptTaskNotFoundError | TranscriptStoreError\n裁剪：task_id 非法/缺失、非普通文件或存在损坏/半行时抛错
 @enduml

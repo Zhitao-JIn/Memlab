@@ -8,7 +8,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from memlab.trace.errors import TraceReadError, TraceWriteError
-from memlab.trace.schema import (
+from memlab.trace.schemas import (
     TRACE_ENTRY_ADAPTER,
     BaseTraceEntry,
     TraceEntry,

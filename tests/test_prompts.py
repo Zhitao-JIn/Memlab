@@ -9,8 +9,8 @@ from typing import Any, cast
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from memlab.errors import MemlabError
 from memlab.prompts import (
+    PromptError,
     PromptNotFoundError,
     PromptRegistryFile,
     PromptRenderError,
@@ -98,7 +98,7 @@ def test_prompt_models_contracts() -> None:
 def test_prompt_errors_attributes_and_mcdc_asserts() -> None:
     """验证 PromptNotFoundError / PromptRenderError 属性及复合 assert 条件（MC/DC）。"""
     not_found = PromptNotFoundError("unknown")
-    assert isinstance(not_found, MemlabError)
+    assert isinstance(not_found, PromptError)
     assert not_found.code == "PROMPT_NOT_FOUND"
     assert not_found.name == "unknown"
     assert "unknown" in not_found.message
@@ -108,7 +108,7 @@ def test_prompt_errors_attributes_and_mcdc_asserts() -> None:
             PromptNotFoundError(cast(Any, bad))
 
     render_err = PromptRenderError("write", "missing key")
-    assert isinstance(render_err, MemlabError)
+    assert isinstance(render_err, PromptError)
     assert render_err.code == "PROMPT_RENDER_ERROR"
     assert render_err.name == "write"
     assert "write" in render_err.message

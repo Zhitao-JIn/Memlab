@@ -60,6 +60,7 @@ memlab 复现 Claude 的记忆机制，并融入用户预先维护的知识库�
 - 原有的 `scope`、`metadata`、`payload_json`、`occurred_at` 保留。`scope` 由任务记录给出，细节和结果沿用；`occurred_at` 宿主不填时取写入时间。
 - `event_id` 改由 memlab 生成后，按 `event_id` 去重不再能防宿主重试造成的重复写入，首版接受。
 - 存储接口需要增加按任务列出记录。
+- transcript 存储采用每任务一个 JSONL 文件（`<根目录>/<task_id>.jsonl`），首行固定为 `task` 记录，只追加且 `seq` 等于从 0 起的物理行号；并发前提为同一根目录同一时间仅单进程写入（不支持多进程写入），同实例多线程追加保证 `seq` 唯一连续。
 
 ## 四、待定
 
