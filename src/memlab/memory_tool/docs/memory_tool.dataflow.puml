@@ -1,0 +1,31 @@
+' 对象清单（数据流图，与 memory_tool.flow.puml 的清单一致）
+' - Caller           抽象级别：模块外部调用方  范围：LlmRunner / SDK tool_runner / 测试调用方
+' - ScopedMemoryTool 抽象级别：模块门面与边界  范围：ScopedMemoryTool（scoped_memory_tool.py）
+' - PathScopeGuard   抽象级别：路径与权限校验  范围：paths.py（虚拟路径解析、区域授权、物理边界校验）
+' - VirtualView      抽象级别：只读内存视图    范围：views.py（VirtualViewIndex 与视图渲染）
+' - PhysicalStorage  抽象级别：物理文件存储    范围：files.py（安全列举、原子读写、子树预检删改）
+@startuml memory_tool_dataflow
+left to right direction
+rectangle "Caller\n(外部调用方 / Runner)" as Caller
+rectangle "ScopedMemoryTool\n(门面与命令边界)" as ScopedMemoryTool
+rectangle "PathScopeGuard\n(paths.py 路径与权限校验)" as PathScopeGuard
+rectangle "VirtualView\n(views.py 只读内存视图)" as VirtualView
+rectangle "PhysicalStorage\n(files.py 物理文件存储)" as PhysicalStorage
+
+Caller --> ScopedMemoryTool : 构造入参: Path (root_dir), MemoryScope, tuple[MemoryViewRecord, ...] (new_trace, transcript)\n裁剪：new_trace / transcript 按视图内 (task_id, seq) 唯一索引
+Caller --> ScopedMemoryTool : 命令入参: BetaMemoryTool20250818Command | object\n裁剪：call(input) 经 TypeAdapter 校验为六类命令之一；execute(command) 直接接收强类型命令
+ScopedMemoryTool --> PathScopeGuard : 虚拟路径与权限请求: str (raw_path), MemoryScope\n裁剪：允许目录单尾部斜杠，拒绝穿越、别名、保留名、未授权区域及只读区域写请求
+PathScopeGuard --> ScopedMemoryTool : 校验产物: ParsedMemoryPath | MemoryPathError | MemoryScopeError\n裁剪：错误消息仅含虚拟路径，不暴露物理根目录
+ScopedMemoryTool --> VirtualView : 视图查询: VirtualViewIndex, tuple[str, ...], list[int] | None\n裁剪：仅响应 NEW_TRACE / TRANSCRIPT 读请求，按任务字典序与 ASCII 数值 seq 升序渲染
+VirtualView --> ScopedMemoryTool : 视图结果: str | MemoryCommandError | MemoryStorageError\n裁剪：文本按 1 起始行号与 view_range 切片输出，并校验 UTF-8 编码合法性
+ScopedMemoryTool --> PhysicalStorage : 根列举请求: Path (root_dir), MemoryScope, VirtualViewIndex (new_trace, transcript)\n裁剪：仅按 scope.read 过滤已授权区域
+ScopedMemoryTool --> PhysicalStorage : 物理读取请求: Path (root_dir), ParsedMemoryPath, list[int] | None (view_range)\n裁剪：仅响应物理区域读请求
+ScopedMemoryTool --> PhysicalStorage : 创建/编辑请求: Path (root_dir), ParsedMemoryPath, str (file_text / old_str / new_str / insert_text), int (insert_line)\n裁剪：写同目录临时文件后排他发布或原子替换
+ScopedMemoryTool --> PhysicalStorage : 删除/改名请求: Path (root_dir), ParsedMemoryPath (target / old_parsed, new_parsed)\n裁剪：改名传入双端已授权 ParsedMemoryPath
+PhysicalStorage --> PathScopeGuard : 物理路径与类型校验: Path (root_dir), ParsedMemoryPath, os.stat_result\n裁剪：逐级 lstat 拒绝链接/多硬链接，且 STATE/INDEX 仅允许普通文件、目录根禁止普通文件
+PathScopeGuard --> PhysicalStorage : 安全物理路径: Path | MemoryPathError | MemoryStorageError\n裁剪：确认最终路径不越出受控根目录边界
+PhysicalStorage --> VirtualView : 根列举联合查询: VirtualViewIndex, str (region_dir)\n裁剪：仅当 scope.read 含对应只读视图区域时请求
+VirtualView --> PhysicalStorage : 虚拟条目列表: list[tuple[str, str]]\n裁剪：返回 ("0B", "<region>/") 及一级任务子目录条目
+PhysicalStorage --> ScopedMemoryTool : 存储结果: str | MemoryToolError\n裁剪：create 清理临时链接失败回滚目标、重试清理临时文件并回收新建父目录（持续失败记告警）；rename 失败回滚新建父目录；预检失败无部分改动
+ScopedMemoryTool --> Caller : 返回值: str | ToolError | MemoryToolError\n裁剪：call() 将 MemoryToolError 转为 ToolError(is_error=true)；直接调用校验非空 str postcondition
+@enduml

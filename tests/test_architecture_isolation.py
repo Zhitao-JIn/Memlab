@@ -12,6 +12,13 @@ BUSINESS_MODULES: tuple[str, ...] = (
     "transcript",
     "llm",
     "trace",
+    "memory_tool",
+)
+
+INTERFACE_BUSINESS_MODULES: tuple[str, ...] = (
+    "transcript",
+    "llm",
+    "trace",
 )
 
 SRC_MEMLAB_DIR = Path(__file__).resolve().parents[1] / "src" / "memlab"
@@ -44,7 +51,7 @@ def test_importing_all_interfaces_and_schemas_does_not_load_anthropic() -> None:
     modules_to_import = [
         "memlab.facade.interface",
         "memlab.facade.schemas",
-        *(f"memlab.{mod}.interface" for mod in BUSINESS_MODULES),
+        *(f"memlab.{mod}.interface" for mod in INTERFACE_BUSINESS_MODULES),
         *(f"memlab.{mod}.schemas" for mod in BUSINESS_MODULES),
     ]
     probe_code = (
@@ -185,12 +192,37 @@ def test_llm_interface_import_does_not_load_implementation() -> None:
     assert proc.returncode == 0, f"llm lazy-load isolation failed:\n{proc.stderr}"
 
 
+def test_memory_tool_schemas_import_does_not_load_implementation() -> None:
+    """验证导入 memlab.memory_tool.schemas 时不急切导入工具实现、错误模块与 SDK。"""
+    probe_code = (
+        "import importlib, sys\n"
+        "importlib.import_module('memlab.memory_tool.schemas')\n"
+        "forbidden = (\n"
+        "    'memlab.memory_tool.scoped_memory_tool',\n"
+        "    'memlab.memory_tool.errors',\n"
+        "    'memlab.memory_tool.utils',\n"
+        "    'anthropic',\n"
+        ")\n"
+        "leaked = [m for m in forbidden if m in sys.modules]\n"
+        "assert not leaked, (\n"
+        "    f'memory_tool implementation leaked on schemas import: {leaked}'\n"
+        ")\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", probe_code],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"memory_tool lazy-load isolation failed:\n{proc.stderr}"
+
+
 def test_public_export_files_only_reexport_and_define_all() -> None:
     """确认所有 schema/interface 出口文件声明 __all__ 且不直接定义类或函数。"""
     export_modules = [
         "memlab.facade.interface",
         "memlab.facade.schemas",
-        *(f"memlab.{mod}.interface" for mod in BUSINESS_MODULES),
+        *(f"memlab.{mod}.interface" for mod in INTERFACE_BUSINESS_MODULES),
         *(f"memlab.{mod}.schemas" for mod in BUSINESS_MODULES),
     ]
     for mod_name in export_modules:
