@@ -1,6 +1,6 @@
 """prompts 显式管理中心统一出口（纯函数库，只做 re-export）。"""
 
-from memlab.prompts.errors import PromptNotFoundError, PromptRenderError
+from memlab.prompts.errors import PromptError, PromptNotFoundError, PromptRenderError
 from memlab.prompts.registry import (
     PromptRegistryFile,
     PromptTemplateMeta,
@@ -12,6 +12,7 @@ from memlab.prompts.registry import (
 )
 
 __all__ = [
+    "PromptError",
     "PromptNotFoundError",
     "PromptRegistryFile",
     "PromptRenderError",

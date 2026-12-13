@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from memlab.representation.schema import WikiLink
+from memlab.representation.schemas import WikiLink
 
 
 class WikiRuleProtocol(Protocol):

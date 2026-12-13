@@ -9,9 +9,8 @@ from typing import Any, cast
 import pytest
 
 import memlab.trace as trace_pkg
-from memlab.errors import MemlabError
-from memlab.trace import JsonlTraceLedger, TraceReadError, TraceWriteError
-from memlab.trace.schema import (
+from memlab.trace import JsonlTraceLedger, TraceError, TraceReadError, TraceWriteError
+from memlab.trace.schemas import (
     EventIngestTrace,
     FsChangeTrace,
     LlmRunTrace,
@@ -24,8 +23,14 @@ SAMPLE_TS = datetime(2026, 4, 3, 10, 0, 0, tzinfo=UTC)
 
 def test_trace_package_lazy_exports_and_missing_attribute() -> None:
     """验证 memlab.trace 懒加载出口缓存行为及访问未知属性抛出 AttributeError。"""
-    assert set(trace_pkg.__all__) == {"JsonlTraceLedger", "TraceReadError", "TraceWriteError"}
+    assert set(trace_pkg.__all__) == {
+        "JsonlTraceLedger",
+        "TraceError",
+        "TraceReadError",
+        "TraceWriteError",
+    }
     assert trace_pkg.JsonlTraceLedger is JsonlTraceLedger
+    assert trace_pkg.TraceError is TraceError
     assert trace_pkg.TraceReadError is TraceReadError
     assert trace_pkg.TraceWriteError is TraceWriteError
     assert "JsonlTraceLedger" in trace_pkg.__dict__
@@ -37,14 +42,14 @@ def test_trace_package_lazy_exports_and_missing_attribute() -> None:
 def test_trace_errors_attributes_and_mcdc_asserts() -> None:
     """验证 TraceWriteError / TraceReadError 属性及复合 assert 条件（MC/DC）。"""
     write_err = TraceWriteError("/tmp/trace.jsonl", "disk full")
-    assert isinstance(write_err, MemlabError)
+    assert isinstance(write_err, TraceError)
     assert write_err.code == "TRACE_WRITE_ERROR"
     assert write_err.path == "/tmp/trace.jsonl"
     assert "/tmp/trace.jsonl" in write_err.message
     assert "disk full" in write_err.message
 
     read_err = TraceReadError("/tmp/trace.jsonl", "corrupt line")
-    assert isinstance(read_err, MemlabError)
+    assert isinstance(read_err, TraceError)
     assert read_err.code == "TRACE_READ_ERROR"
     assert read_err.path == "/tmp/trace.jsonl"
     assert "/tmp/trace.jsonl" in read_err.message

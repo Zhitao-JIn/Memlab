@@ -15,8 +15,8 @@ LlmRunner --> AnthropicSdk : tool_runner 请求: model, max_tokens, max_iteratio
 AnthropicSdk --> LlmRunner : 逐轮响应: BetaMessage (model, stop_reason, content, usage)\n裁剪：仅按助手消息计数并累加 input_tokens / output_tokens
 AnthropicSdk --> MemoryTool : 工具分派: BetaMemoryTool20250818Command\n裁剪：真实循环由 SDK 通过 call/execute 分派（含达上限最后一轮）
 LlmRunner --> MemoryTool : Fake 脚本命令: BetaMemoryTool20250818Command\n裁剪：FakeLlmRunner 按顺序直接调用 memory_tool.execute(command)
-MemoryTool --> AnthropicSdk : 工具结果: str | ToolError\n裁剪：SDK 将工具异常包装为 is_error tool_result 继续循环
-MemoryTool --> LlmRunner : Fake 工具返回或异常: str | Exception\n裁剪：正常返回继续下一条命令；抛错时立即中止脚本
+MemoryTool --> AnthropicSdk : 工具结果: str | ToolError\n裁剪：SDK 将工具异常包装为 is_error: true tool_result 继续循环
+MemoryTool --> LlmRunner : Fake 工具返回或异常: str | Exception\n裁剪：正常返回或抛出普通 Exception 后均继续下一条命令
 LlmRunner --> Caller : 成功返回: RunnerOutput(final_text, usage)\n裁剪：仅拼接最终文本块并附带累计 RunnerUsage（不含文件变更列表）
-LlmRunner --> Caller : 失败返回: RunnerBudgetExceededError | RunnerStoppedError | RunnerApiError | Exception\n裁剪：SDK/循环失败转为 RunnerError 子类并携带 usage；Fake 工具异常直接向上传播
+LlmRunner --> Caller : 失败返回: RunnerBudgetExceededError | RunnerStoppedError | RunnerApiError | RunnerError\n裁剪：SDK/循环失败与 Fake 预设错误工厂均抛出 RunnerError 子类并携带 usage
 @enduml

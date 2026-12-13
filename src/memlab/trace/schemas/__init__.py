@@ -1,6 +1,6 @@
-"""trace.schema 统一出口。"""
+"""trace.schemas 统一出口。"""
 
-from memlab.trace.schema.models import (
+from memlab.trace.schemas.models import (
     TRACE_ENTRY_ADAPTER,
     BaseTraceEntry,
     EventIngestTrace,

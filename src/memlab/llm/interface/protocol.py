@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Protocol
 
-from memlab.llm.schema import RunnerOutput
+from memlab.llm.schemas import RunnerOutput
 
 if TYPE_CHECKING:
     from anthropic.tools import BetaAbstractMemoryTool

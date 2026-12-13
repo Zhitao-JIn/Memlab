@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Sequence
 
 from anthropic.tools import BetaAbstractMemoryTool
@@ -16,7 +17,10 @@ from anthropic.types.beta import (
 )
 
 from memlab.llm.errors import RunnerError
-from memlab.llm.schema import RunnerOutput
+from memlab.llm.schemas import RunnerOutput
+from memlab.llm.utils import assert_runner_output
+
+logger = logging.getLogger(__name__)
 
 _MEMORY_COMMAND_TYPES = (
     BetaMemoryTool20250818ViewCommand,
@@ -68,9 +72,9 @@ class FakeLlmRunner:
         """按预设脚本重放记忆命令并返回预设输出或抛出预设错误。
 
         承诺:
-            不发起网络请求；每次调用从第一条命令开始依次调用 memory_tool.execute(command)。
+            不发起网络请求；每次调用从第一条命令开始依次调用 memory_tool.execute(command)；
+            单次命令抛出普通 Exception 时捕获并继续执行后续命令。
         失败:
-            memory_tool.execute 抛错时立即中止并向上传播；
             若预设 outcome 为错误工厂，命令执行完毕后抛出其生成的 RunnerError。
         前置:
             system_prompt 与 user_content 为非空字符串，memory_tool 为 BetaAbstractMemoryTool。
@@ -85,12 +89,20 @@ class FakeLlmRunner:
             "memory_tool must be a BetaAbstractMemoryTool"
         )
 
-        # step 1: 按脚本顺序重放所有记忆工具命令
+        # step 1: 按脚本顺序重放所有记忆工具命令，普通异常记录后继续下一条
         for command in self._commands:
-            memory_tool.execute(command)
+            try:
+                memory_tool.execute(command)
+            except Exception as exc:
+                logger.debug(
+                    "llm_fake_tool_error command=%s error_type=%s",
+                    command.command,
+                    type(exc).__name__,
+                )
 
-        # step 2: 返回预设输出或抛出新生成的具名错误
+        # step 2: 校验并返回预设输出或抛出新生成的具名错误
         if isinstance(self._outcome, RunnerOutput):
+            assert_runner_output(self._outcome)
             return self._outcome
 
         err = self._outcome()

@@ -21,7 +21,6 @@ from anthropic.types.beta import (
 )
 
 import memlab.llm as llm_pkg
-from memlab.errors import MemlabError
 from memlab.llm import (
     AnthropicToolRunner,
     FakeLlmRunner,
@@ -31,7 +30,7 @@ from memlab.llm import (
     RunnerStoppedError,
 )
 from memlab.llm.interface import LlmRunnerProtocol
-from memlab.llm.schema import RunnerOutput, RunnerUsage
+from memlab.llm.schemas import RunnerOutput, RunnerUsage
 
 
 class _RecordingMemoryTool(BetaAbstractMemoryTool):
@@ -138,7 +137,7 @@ def test_runner_errors_contracts_and_boundaries(limit: int) -> None:
         elapsed_ms=12,
     )
     base_err = RunnerError("runner failed", usage=usage)
-    assert isinstance(base_err, MemlabError)
+    assert isinstance(base_err, Exception)
     assert base_err.code == "RUNNER_ERROR"
     assert base_err.usage == usage
 
@@ -559,11 +558,10 @@ def test_fake_llm_runner_command_replay_repeat_and_errors() -> None:
     assert tool1.recorded_commands == [cmd1, cmd2]
     assert tool2.recorded_commands == [cmd1, cmd2]
 
-    # step 2: 工具执行抛错时立即终止后续命令
+    # step 2: 工具执行抛普通异常时继续执行后续命令并返回预设输出
     failing_tool = _RecordingMemoryTool(fail_on_command="view")
-    with pytest.raises(RuntimeError, match="simulated failure on view"):
-        fake_ok.run("sys", "u3", failing_tool)
-    assert failing_tool.recorded_commands == [cmd1]
+    assert fake_ok.run("sys", "u3", failing_tool) == preset_output
+    assert failing_tool.recorded_commands == [cmd1, cmd2]
 
     # step 3: 错误工厂覆盖三类具名错误
     factories: tuple[Callable[[], RunnerError], ...] = (
@@ -580,3 +578,261 @@ def test_fake_llm_runner_command_replay_repeat_and_errors() -> None:
         assert isinstance(exc_info.value, RunnerError)
         assert exc_info.value.usage == preset_usage
         assert tool.recorded_commands == [cmd1]
+
+
+def _make_contract_runner(
+    impl_kind: str,
+    *,
+    fail_outcome: bool = False,
+) -> LlmRunnerProtocol:
+    """按参数化类型构造满足 LlmRunnerProtocol 的真实或 Fake runner。"""
+    cmd1 = BetaMemoryTool20250818ViewCommand(command="view", path="/memories/index.md")
+    cmd2 = BetaMemoryTool20250818CreateCommand(
+        command="create",
+        path="/memories/notes/n1.md",
+        file_text="note",
+    )
+    usage = RunnerUsage(
+        model="claude-contract",
+        iterations=3,
+        input_tokens=30,
+        output_tokens=15,
+        elapsed_ms=5,
+    )
+    if impl_kind == "fake":
+        if fail_outcome:
+            return FakeLlmRunner(
+                [cmd1, cmd2],
+                lambda: RunnerStoppedError("max_tokens", usage=usage),
+            )
+        return FakeLlmRunner([cmd1, cmd2], RunnerOutput(final_text="contract ok", usage=usage))
+
+    def ok_handler(request: httpx2.Request) -> httpx2.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        messages = body["messages"]
+        if len(messages) == 1:
+            return httpx2.Response(
+                200,
+                json=_make_message_payload(
+                    msg_id="msg-1",
+                    model="claude-contract",
+                    stop_reason="tool_use",
+                    content=[
+                        {
+                            "type": "tool_use",
+                            "id": "toolu_1",
+                            "name": "memory",
+                            "input": {"command": "view", "path": "/memories/index.md"},
+                        }
+                    ],
+                    input_tokens=10,
+                    output_tokens=5,
+                ),
+            )
+        if len(messages) == 3:
+            return httpx2.Response(
+                200,
+                json=_make_message_payload(
+                    msg_id="msg-2",
+                    model="claude-contract",
+                    stop_reason="tool_use",
+                    content=[
+                        {
+                            "type": "tool_use",
+                            "id": "toolu_2",
+                            "name": "memory",
+                            "input": {
+                                "command": "create",
+                                "path": "/memories/notes/n1.md",
+                                "file_text": "note",
+                            },
+                        }
+                    ],
+                    input_tokens=10,
+                    output_tokens=5,
+                ),
+            )
+        return httpx2.Response(
+            200,
+            json=_make_message_payload(
+                msg_id="msg-3",
+                model="claude-contract",
+                stop_reason="end_turn",
+                content=[{"type": "text", "text": "contract ok"}],
+                input_tokens=10,
+                output_tokens=5,
+            ),
+        )
+
+    def fail_handler(request: httpx2.Request) -> httpx2.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        messages = body["messages"]
+        if len(messages) == 1:
+            return httpx2.Response(
+                200,
+                json=_make_message_payload(
+                    msg_id="msg-fail-1",
+                    model="claude-contract",
+                    stop_reason="tool_use",
+                    content=[
+                        {
+                            "type": "tool_use",
+                            "id": "toolu_1",
+                            "name": "memory",
+                            "input": {"command": "view", "path": "/memories/index.md"},
+                        }
+                    ],
+                    input_tokens=10,
+                    output_tokens=5,
+                ),
+            )
+        if len(messages) == 3:
+            return httpx2.Response(
+                200,
+                json=_make_message_payload(
+                    msg_id="msg-fail-2",
+                    model="claude-contract",
+                    stop_reason="tool_use",
+                    content=[
+                        {
+                            "type": "tool_use",
+                            "id": "toolu_2",
+                            "name": "memory",
+                            "input": {
+                                "command": "create",
+                                "path": "/memories/notes/n1.md",
+                                "file_text": "note",
+                            },
+                        }
+                    ],
+                    input_tokens=10,
+                    output_tokens=5,
+                ),
+            )
+        return httpx2.Response(
+            200,
+            json=_make_message_payload(
+                msg_id="msg-fail-3",
+                model="claude-contract",
+                stop_reason="max_tokens",
+                content=[{"type": "text", "text": "partial"}],
+                input_tokens=10,
+                output_tokens=5,
+            ),
+        )
+
+    return AnthropicToolRunner(
+        _make_client(fail_handler if fail_outcome else ok_handler),
+        model="claude-contract",
+        max_tokens=256,
+        max_iterations=5,
+    )
+
+
+@pytest.mark.parametrize("impl_kind", ["anthropic", "fake"])
+def test_llm_runner_protocol_shared_contract(impl_kind: str) -> None:
+    """参数化契约测试：两实现共用前置、成功、重复调用、工具异常继续与失败场景。"""
+    cmd1 = BetaMemoryTool20250818ViewCommand(command="view", path="/memories/index.md")
+    cmd2 = BetaMemoryTool20250818CreateCommand(
+        command="create",
+        path="/memories/notes/n1.md",
+        file_text="note",
+    )
+
+    runner = _make_contract_runner(impl_kind)
+
+    # step 1: 前置条件校验
+    with pytest.raises(AssertionError, match="system_prompt must be a non-empty string"):
+        runner.run("", "user", _RecordingMemoryTool())
+    with pytest.raises(AssertionError, match="user_content must be a non-empty string"):
+        runner.run("sys", "  ", _RecordingMemoryTool())
+    with pytest.raises(AssertionError, match="memory_tool must be a BetaAbstractMemoryTool"):
+        runner.run("sys", "user", cast(Any, object()))
+
+    # step 2: 正常执行与重复调用使用各自传入的工具
+    tool_a = _RecordingMemoryTool()
+    tool_b = _RecordingMemoryTool()
+    out_a = runner.run("sys", "u1", tool_a)
+    out_b = runner.run("sys", "u2", tool_b)
+    assert out_a.final_text == "contract ok"
+    assert out_b.final_text == "contract ok"
+    assert isinstance(out_a.usage, RunnerUsage)
+    assert tool_a.recorded_commands == [cmd1, cmd2]
+    assert tool_b.recorded_commands == [cmd1, cmd2]
+
+    # step 3: 首条工具命令抛普通异常后仍继续执行第二条命令并返回 RunnerOutput
+    failing_tool = _RecordingMemoryTool(fail_on_command="view")
+    out_after_err = runner.run("sys", "u3", failing_tool)
+    assert out_after_err.final_text == "contract ok"
+    assert failing_tool.recorded_commands == [cmd1, cmd2]
+
+    # step 4: 共同失败路径：首条命令抛错后继续执行第二条命令，再抛出同类具名错误并带累计用量
+    failing_runner = _make_contract_runner(impl_kind, fail_outcome=True)
+    failing_tool_on_err = _RecordingMemoryTool(fail_on_command="view")
+    with pytest.raises(RunnerStoppedError) as exc_info:
+        failing_runner.run("sys", "u4", failing_tool_on_err)
+    assert isinstance(exc_info.value, RunnerError)
+    assert exc_info.value.stop_reason == "max_tokens"
+    assert failing_tool_on_err.recorded_commands == [cmd1, cmd2]
+    assert isinstance(exc_info.value.usage, RunnerUsage)
+    assert exc_info.value.usage.iterations == 3
+    assert exc_info.value.usage.input_tokens == 30
+    assert exc_info.value.usage.output_tokens == 15
+
+
+def test_anthropic_runner_forwards_tool_error_as_is_error_true() -> None:
+    """验证真实 SDK 在记忆工具抛异常后将 is_error: true 发往下一轮请求并继续完成。"""
+    seen_requests: list[dict[str, Any]] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        seen_requests.append(body)
+        if len(seen_requests) == 1:
+            return httpx2.Response(
+                200,
+                json=_make_message_payload(
+                    msg_id="msg-1",
+                    model="claude-err",
+                    stop_reason="tool_use",
+                    content=[
+                        {
+                            "type": "tool_use",
+                            "id": "toolu_err",
+                            "name": "memory",
+                            "input": {"command": "view", "path": "/memories/missing.md"},
+                        }
+                    ],
+                    input_tokens=15,
+                    output_tokens=6,
+                ),
+            )
+        return httpx2.Response(
+            200,
+            json=_make_message_payload(
+                msg_id="msg-2",
+                model="claude-err",
+                stop_reason="end_turn",
+                content=[{"type": "text", "text": "recovered after tool error"}],
+                input_tokens=20,
+                output_tokens=8,
+            ),
+        )
+
+    runner = AnthropicToolRunner(
+        _make_client(handler),
+        model="claude-err",
+        max_tokens=256,
+        max_iterations=3,
+    )
+    tool = _RecordingMemoryTool(fail_on_command="view")
+    output = runner.run("sys", "user", tool)
+    assert output.final_text == "recovered after tool error"
+    assert output.usage.iterations == 2
+    assert len(seen_requests) == 2
+
+    tool_result_msg = seen_requests[1]["messages"][-1]
+    assert tool_result_msg["role"] == "user"
+    tool_result_block = tool_result_msg["content"][0]
+    assert tool_result_block["type"] == "tool_result"
+    assert tool_result_block["tool_use_id"] == "toolu_err"
+    assert tool_result_block["is_error"] is True

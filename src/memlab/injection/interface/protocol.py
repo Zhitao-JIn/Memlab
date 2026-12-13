@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from memlab.injection.schema import InjectionView
+from memlab.injection.schemas import InjectionView
 
 
 class InjectionStoreProtocol(Protocol):

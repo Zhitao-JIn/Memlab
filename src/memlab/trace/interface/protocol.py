@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Protocol
 
-from memlab.trace.schema import TraceEntry, TraceKind, TraceMetadataPair
+from memlab.trace.schemas import TraceEntry, TraceKind, TraceMetadataPair
 
 
 class TraceLedgerProtocol(Protocol):
