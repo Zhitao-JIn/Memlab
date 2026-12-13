@@ -4,6 +4,7 @@ required:
   module:
     - transcript
     - llm
+    - facade
   change_type:
     - spec
     - feature
