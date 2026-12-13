@@ -85,8 +85,25 @@ class JsonlTranscriptStore:
 
         with self._lock:
             if event.kind == "task":
-                return self._append_task(event)
-            return self._append_child(event)
+                persisted = self._append_task(event)
+            else:
+                persisted = self._append_child(event)
+
+        assert isinstance(persisted, TranscriptEvent), "append must return a TranscriptEvent"
+        assert persisted.event_id is not None and len(persisted.event_id) > 0, (
+            "append must assign a non-empty event_id"
+        )
+        assert persisted.seq is not None and persisted.seq >= 0, (
+            "append must assign a non-negative seq"
+        )
+        assert persisted.occurred_at is not None, "append must ensure occurred_at is set"
+        assert persisted.kind == event.kind, "append must preserve event kind"
+        if event.kind == "task":
+            assert persisted.seq == 0, "task event must have seq == 0"
+        else:
+            assert persisted.seq > 0, "child event must have seq > 0"
+            assert persisted.task_id == event.task_id, "child event must stay bound to task_id"
+        return persisted
 
     def list_by_task(self, task_id: str) -> list[TranscriptEvent]:
         """按任务标识列出任务记录本身及直接绑定的细节与结果。

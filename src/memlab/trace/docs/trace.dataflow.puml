@@ -1,0 +1,31 @@
+@startuml trace-dataflow
+' 对象清单
+'   调用方 (Caller): 编排层/适配层; 范围: 发起 append / read_all / query 调用并接收结果或 TraceError
+'   trace (JsonlTraceLedger): 模块级; 范围: 追加写入 JSONL、逐行反序列化、按 kind 与 metadata 交集过滤、翻译异常
+'   盘上账本 (ledger_path): 存储级; 范围: 单行 UTF-8 JSONL 持久化文件
+title trace 模块数据流图\n依据 trace.md v1.0.1
+skinparam defaultFontName "Microsoft YaHei"
+skinparam shadowing false
+left to right direction
+
+rectangle "调用方 (Caller)\n[编排层/适配层]" as Caller
+rectangle "trace (JsonlTraceLedger)\n[模块级]\n(TraceLedgerProtocol)" as Trace
+database "盘上账本 (ledger_path)\n[存储级]\n(UTF-8 JSONL)" as Ledger
+
+Caller --> Trace : "append(entry: TraceEntry)\n(EventIngestTrace | LlmRunTrace | FsChangeTrace)"
+Trace --> Ledger : "mkdir + 单行 UTF-8 JSON + flush\n(model_dump_json + '\\n')"
+Ledger --> Trace : "written_chars: int\n(write() 返回的逻辑字符数)"
+Ledger ..> Trace : "写入失败: OSError"
+Trace ..> Caller : "append 失败:\nTraceWriteError(path, code='TRACE_WRITE_ERROR')"
+
+Caller --> Trace : "read_all()\n(调用无额外数据)"
+Trace --> Ledger : "ledger_path: Path\n(发起读盘打开请求)"
+Ledger --> Trace : "raw_line: str\n(按 UTF-8 解码的原始文本行; 跳过空白行由 trace 侧处理)"
+Ledger ..> Trace : "读取失败: OSError / UnicodeDecodeError"
+Trace --> Caller : "list[TraceEntry]\n(trace 侧还原具体子模型; 缺文件时直接返回 [])"
+
+Caller --> Trace : "query(kind?: TraceKind,\nfilters: Sequence[TraceMetadataPair])"
+Trace --> Caller : "list[TraceEntry]\n(trace 侧按 kind 与全部 filters 的 AND 交集裁剪)"
+
+Trace ..> Caller : "read_all / query 失败:\nTraceReadError(path, code='TRACE_READ_ERROR')\n(由 OSError / UnicodeDecodeError / ValidationError 含行号翻译)"
+@enduml

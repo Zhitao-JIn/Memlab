@@ -1,0 +1,195 @@
+@startuml trace-flow-append
+' 对象清单
+'   调用方 (Caller): 编排层/适配层; 范围: 发起 append / read_all / query 调用并接收结果或 TraceError
+'   trace (JsonlTraceLedger): 模块级; 范围: 追加写入 JSONL、逐行反序列化、按 kind 与 metadata 交集过滤、翻译异常
+'   盘上账本 (ledger_path): 存储级; 范围: 单行 UTF-8 JSONL 持久化文件
+title trace append 独立边界流程\n依据 trace.md v1.0.1
+skinparam defaultFontName "Microsoft YaHei"
+skinparam shadowing false
+
+|调用方 (Caller)|
+|trace (JsonlTraceLedger)|
+|盘上账本 (ledger_path)|
+
+|调用方 (Caller)|
+start
+:构造 TraceEntry 具体子模型;
+:调用 append(entry);
+
+|trace (JsonlTraceLedger)|
+:前置 assert entry 为 BaseTraceEntry;
+:序列化为单行 UTF-8 JSON;
+
+|盘上账本 (ledger_path)|
+:确保父目录存在 (mkdir);
+if (mkdir 成功?) then (否)
+  |trace (JsonlTraceLedger)|
+  :捕获 OSError 并翻译为 TraceWriteError;
+  |调用方 (Caller)|
+  :接收 TraceWriteError(path, code="TRACE_WRITE_ERROR");
+  stop
+else (是)
+  |盘上账本 (ledger_path)|
+  :以追加模式打开文件 (open);
+  if (open 成功?) then (否)
+    |trace (JsonlTraceLedger)|
+    :捕获 OSError 并翻译为 TraceWriteError;
+    |调用方 (Caller)|
+    :接收 TraceWriteError(path, code="TRACE_WRITE_ERROR");
+    stop
+  else (是)
+    |盘上账本 (ledger_path)|
+    :写入单行 JSON 并返回 written_chars (write);
+    if (write 成功?) then (否)
+      |trace (JsonlTraceLedger)|
+      :捕获 OSError 并翻译为 TraceWriteError;
+      |调用方 (Caller)|
+      :接收 TraceWriteError(path, code="TRACE_WRITE_ERROR");
+      stop
+    else (是)
+      |盘上账本 (ledger_path)|
+      :立即刷新缓冲区落盘 (flush);
+      if (flush 成功?) then (否)
+        |trace (JsonlTraceLedger)|
+        :捕获 OSError 并翻译为 TraceWriteError;
+        |调用方 (Caller)|
+        :接收 TraceWriteError(path, code="TRACE_WRITE_ERROR");
+        stop
+      else (是)
+        |trace (JsonlTraceLedger)|
+        :出口 assert written_chars == len(line);
+        :返回 None;
+        |调用方 (Caller)|
+        :append 完成;
+        stop
+      endif
+    endif
+  endif
+endif
+@enduml
+
+@startuml trace-flow-read-all
+' 对象清单
+'   调用方 (Caller): 编排层/适配层; 范围: 发起 append / read_all / query 调用并接收结果或 TraceError
+'   trace (JsonlTraceLedger): 模块级; 范围: 追加写入 JSONL、逐行反序列化、按 kind 与 metadata 交集过滤、翻译异常
+'   盘上账本 (ledger_path): 存储级; 范围: 单行 UTF-8 JSONL 持久化文件
+title trace read_all 独立边界流程\n依据 trace.md v1.0.1
+skinparam defaultFontName "Microsoft YaHei"
+skinparam shadowing false
+
+|调用方 (Caller)|
+|trace (JsonlTraceLedger)|
+|盘上账本 (ledger_path)|
+
+|调用方 (Caller)|
+start
+:调用 read_all();
+
+|trace (JsonlTraceLedger)|
+if (ledger_path 存在?) then (否)
+  :在 trace 侧直接构造并返回空列表 [];
+  |调用方 (Caller)|
+  :接收 [];
+  stop
+else (是)
+  :请求以 UTF-8 只读打开 ledger_path;
+  |盘上账本 (ledger_path)|
+  :打开账本文件 (open);
+  if (open 成功?) then (否)
+    |trace (JsonlTraceLedger)|
+    :记录结构化警告日志(不含正文);
+    :翻译 OSError 为 TraceReadError;
+    |调用方 (Caller)|
+    :接收 TraceReadError(path, code="TRACE_READ_ERROR");
+    stop
+  else (是)
+    |盘上账本 (ledger_path)|
+    while (尝试读取并 UTF-8 解码下一行?) is (有行/尝试)
+      if (读取与 UTF-8 解码成功?) then (否)
+        |trace (JsonlTraceLedger)|
+        :记录结构化警告日志(不含正文);
+        :翻译 OSError / UnicodeDecodeError 为 TraceReadError;
+        |调用方 (Caller)|
+        :接收 TraceReadError(path, code="TRACE_READ_ERROR");
+        stop
+      else (是)
+        |trace (JsonlTraceLedger)|
+        :接收该行 raw_line;
+        if (strip 后为空白行?) then (是)
+          :跳过空白行;
+        else (否)
+          if (TRACE_ENTRY_ADAPTER 校验通过?) then (否)
+            :翻译 ValidationError 为带行号 TraceReadError;
+            |调用方 (Caller)|
+            :接收 TraceReadError(invalid entry at line N);
+            stop
+          else (是)
+            :追加具体 TraceEntry 子模型到结果列表;
+          endif
+        endif
+      endif
+      |盘上账本 (ledger_path)|
+    endwhile (EOF)
+    |trace (JsonlTraceLedger)|
+    :出口 assert 全部元素为契约允许的三个具体子模型;
+    :返回 list[TraceEntry];
+    |调用方 (Caller)|
+    :接收 list[TraceEntry];
+    stop
+  endif
+endif
+@enduml
+
+@startuml trace-flow-query
+' 对象清单
+'   调用方 (Caller): 编排层/适配层; 范围: 发起 append / read_all / query 调用并接收结果或 TraceError
+'   trace (JsonlTraceLedger): 模块级; 范围: 追加写入 JSONL、逐行反序列化、按 kind 与 metadata 交集过滤、翻译异常
+'   盘上账本 (ledger_path): 存储级; 范围: 单行 UTF-8 JSONL 持久化文件
+title trace query 独立边界流程\n依据 trace.md v1.0.1
+skinparam defaultFontName "Microsoft YaHei"
+skinparam shadowing false
+
+|调用方 (Caller)|
+|trace (JsonlTraceLedger)|
+|盘上账本 (ledger_path)|
+
+|调用方 (Caller)|
+start
+:调用 query(kind=..., filters=...);
+
+|trace (JsonlTraceLedger)|
+:前置 assert kind 与 filters 类型;
+:调用内部 read_all() 发起读盘;
+
+if (ledger_path 存在?) then (否)
+  :trace 侧视全量记录为空列表 [];
+else (是)
+  |盘上账本 (ledger_path)|
+  :按 UTF-8 逐行读取并向 trace 返回 raw_line\n(任一行读取/解码失败则抛 OSError / UnicodeDecodeError);
+  |trace (JsonlTraceLedger)|
+  :逐行反序列化还原为全量 list[TraceEntry]\n(任一读盘或行校验失败则翻译为 TraceReadError);
+endif
+
+if (read_all 成功?) then (否)
+  :抛出 TraceReadError;
+  |调用方 (Caller)|
+  :接收 TraceReadError;
+  stop
+else (是)
+  if (指定 kind?) then (是)
+    :按 entry.kind == kind 过滤;
+  else (否)
+    :保留全部 kind;
+  endif
+  if (filters 非空?) then (是)
+    :按全部 (key, value) 交集(AND)过滤;
+  else (否)
+    :保留全部元数据;
+  endif
+  :出口 assert 结果数量边界与三个具体子模型类型;
+  :按写入顺序返回 list[TraceEntry];
+  |调用方 (Caller)|
+  :接收切片后的 list[TraceEntry];
+  stop
+endif
+@enduml

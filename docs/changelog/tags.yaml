@@ -5,6 +5,7 @@ required:
     - transcript
     - llm
     - facade
+    - trace
   change_type:
     - spec
     - feature

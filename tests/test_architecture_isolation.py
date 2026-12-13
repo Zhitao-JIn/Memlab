@@ -10,10 +10,6 @@ from pathlib import Path
 
 BUSINESS_MODULES: tuple[str, ...] = (
     "transcript",
-    "notes",
-    "representation",
-    "injection",
-    "relation",
     "llm",
     "trace",
 )
@@ -43,10 +39,9 @@ def _collect_imported_modules(file_path: Path) -> set[str]:
 
 
 def test_importing_all_interfaces_and_schemas_does_not_load_anthropic() -> None:
-    """验证导入全部 7 个 interface/schema 与 facade 契约出口后 anthropic 不进入 sys.modules。"""
+    """验证导入全部 3 个业务模块与 facade 契约出口后 anthropic 不进入 sys.modules。"""
     # step 1: 在干净子进程中导入全部公开契约出口，避免同进程其他用例干扰
     modules_to_import = [
-        "memlab.prompts",
         "memlab.facade.interface",
         "memlab.facade.schemas",
         *(f"memlab.{mod}.interface" for mod in BUSINESS_MODULES),
@@ -69,7 +64,7 @@ def test_importing_all_interfaces_and_schemas_does_not_load_anthropic() -> None:
 
 
 def test_zero_lateral_imports_between_business_modules() -> None:
-    """AST 扫描确认 7 个业务模块之间零横向 import。"""
+    """AST 扫描确认 3 个业务模块之间零横向 import。"""
     violations: list[str] = []
     for owner in BUSINESS_MODULES:
         owner_dir = SRC_MEMLAB_DIR / owner
@@ -191,9 +186,8 @@ def test_llm_interface_import_does_not_load_implementation() -> None:
 
 
 def test_public_export_files_only_reexport_and_define_all() -> None:
-    """确认所有 schema/interface/prompts 出口文件声明 __all__ 且不直接定义类或函数。"""
+    """确认所有 schema/interface 出口文件声明 __all__ 且不直接定义类或函数。"""
     export_modules = [
-        "memlab.prompts",
         "memlab.facade.interface",
         "memlab.facade.schemas",
         *(f"memlab.{mod}.interface" for mod in BUSINESS_MODULES),

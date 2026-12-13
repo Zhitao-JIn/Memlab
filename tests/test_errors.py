@@ -13,7 +13,6 @@ from memlab.llm import (
     RunnerStoppedError,
 )
 from memlab.llm.schemas import RunnerUsage
-from memlab.prompts import PromptError, PromptNotFoundError, PromptRenderError
 from memlab.trace import TraceError, TraceReadError, TraceWriteError
 from memlab.transcript import (
     TranscriptScopeMismatchError,
@@ -23,7 +22,7 @@ from memlab.transcript import (
 
 
 def test_module_error_roots_inherit_exception_directly() -> None:
-    """验证四个模块的错误基类直接继承 Exception 且保留 message 与 code。"""
+    """验证三个模块的错误基类直接继承 Exception 且保留 message 与 code。"""
     usage = RunnerUsage(
         model="claude-test",
         iterations=1,
@@ -34,12 +33,10 @@ def test_module_error_roots_inherit_exception_directly() -> None:
     runner_err = RunnerError("runner boom", usage=usage)
     transcript_err = TranscriptStoreError("transcript boom")
     trace_err = TraceError("trace boom")
-    prompt_err = PromptError("prompt boom")
 
     assert RunnerError.__bases__ == (Exception,)
     assert TranscriptStoreError.__bases__ == (Exception,)
     assert TraceError.__bases__ == (Exception,)
-    assert PromptError.__bases__ == (Exception,)
 
     assert runner_err.message == "runner boom"
     assert runner_err.code == "RUNNER_ERROR"
@@ -52,10 +49,6 @@ def test_module_error_roots_inherit_exception_directly() -> None:
     assert trace_err.message == "trace boom"
     assert trace_err.code == "TRACE_ERROR"
     assert str(trace_err) == "trace boom"
-
-    assert prompt_err.message == "prompt boom"
-    assert prompt_err.code == "PROMPT_ERROR"
-    assert str(prompt_err) == "prompt boom"
 
 
 def test_module_error_subclasses_inherit_respective_roots() -> None:
@@ -78,9 +71,6 @@ def test_module_error_subclasses_inherit_respective_roots() -> None:
     assert issubclass(TraceWriteError, TraceError)
     assert issubclass(TraceReadError, TraceError)
 
-    assert issubclass(PromptNotFoundError, PromptError)
-    assert issubclass(PromptRenderError, PromptError)
-
 
 @pytest.mark.parametrize("bad_message", ["", "   ", "\t\n", 123, b"bytes-with-strip"])
 def test_error_roots_reject_invalid_message(bad_message: object) -> None:
@@ -98,8 +88,6 @@ def test_error_roots_reject_invalid_message(bad_message: object) -> None:
         TranscriptStoreError(cast(Any, bad_message))
     with pytest.raises(AssertionError, match="message must be a non-empty string"):
         TraceError(cast(Any, bad_message))
-    with pytest.raises(AssertionError, match="message must be a non-empty string"):
-        PromptError(cast(Any, bad_message))
 
 
 @pytest.mark.parametrize("bad_code", ["", "   ", "\n", None, b"BYTES_CODE"])
@@ -118,5 +106,3 @@ def test_error_roots_reject_invalid_code(bad_code: object) -> None:
         TranscriptStoreError("valid", code=cast(Any, bad_code))
     with pytest.raises(AssertionError, match="code must be a non-empty string"):
         TraceError("valid", code=cast(Any, bad_code))
-    with pytest.raises(AssertionError, match="code must be a non-empty string"):
-        PromptError("valid", code=cast(Any, bad_code))
