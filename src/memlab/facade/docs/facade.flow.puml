@@ -1,14 +1,12 @@
 @startuml facade-flow-write-task
 ' 对象清单
-'   宿主 (Host Agent): 系统级; 范围: 发起 write_task / write_detail / write_result / query 调用
-'   验证方 (Verifier): 系统级; 范围: dreaming / 用户 / 机械判断, 发起 verify_result 调用
+'   宿主 (Host Agent): 系统级; 范围: 发起 write_task 调用
 '   facade (MemoryFacadeProtocol): 边界级; 范围: 入参校验、公开异常抛出、部分成功与只读查询响应返回
 title write_task 独立边界流程\n依据 06 / 07 设计记录与 facade.md v1.0.0
 skinparam defaultFontName "Microsoft YaHei"
 skinparam shadowing false
 
 |宿主 (Host Agent)|
-|验证方 (Verifier)|
 |facade (MemoryFacadeProtocol)|
 
 |宿主 (Host Agent)|
@@ -70,15 +68,13 @@ endif
 
 @startuml facade-flow-write-detail
 ' 对象清单
-'   宿主 (Host Agent): 系统级; 范围: 发起 write_task / write_detail / write_result / query 调用
-'   验证方 (Verifier): 系统级; 范围: dreaming / 用户 / 机械判断, 发起 verify_result 调用
+'   宿主 (Host Agent): 系统级; 范围: 发起 write_detail 调用
 '   facade (MemoryFacadeProtocol): 边界级; 范围: 入参校验、公开异常抛出、部分成功与只读查询响应返回
 title write_detail 独立边界流程\n依据 06 / 07 设计记录与 facade.md v1.0.0
 skinparam defaultFontName "Microsoft YaHei"
 skinparam shadowing false
 
 |宿主 (Host Agent)|
-|验证方 (Verifier)|
 |facade (MemoryFacadeProtocol)|
 
 |宿主 (Host Agent)|
@@ -126,15 +122,13 @@ endif
 
 @startuml facade-flow-write-result
 ' 对象清单
-'   宿主 (Host Agent): 系统级; 范围: 发起 write_task / write_detail / write_result / query 调用
-'   验证方 (Verifier): 系统级; 范围: dreaming / 用户 / 机械判断, 发起 verify_result 调用
+'   宿主 (Host Agent): 系统级; 范围: 发起 write_result 调用
 '   facade (MemoryFacadeProtocol): 边界级; 范围: 入参校验、公开异常抛出、部分成功与只读查询响应返回
 title write_result 独立边界流程\n依据 06 / 07 设计记录与 facade.md v1.0.0
 skinparam defaultFontName "Microsoft YaHei"
 skinparam shadowing false
 
 |宿主 (Host Agent)|
-|验证方 (Verifier)|
 |facade (MemoryFacadeProtocol)|
 
 |宿主 (Host Agent)|
@@ -209,14 +203,12 @@ endif
 
 @startuml facade-flow-verify-result
 ' 对象清单
-'   宿主 (Host Agent): 系统级; 范围: 发起 write_task / write_detail / write_result / query 调用
 '   验证方 (Verifier): 系统级; 范围: dreaming / 用户 / 机械判断, 发起 verify_result 调用
 '   facade (MemoryFacadeProtocol): 边界级; 范围: 入参校验、公开异常抛出、部分成功与只读查询响应返回
 title verify_result 独立边界流程\n依据 06 / 07 设计记录与 facade.md v1.0.0
 skinparam defaultFontName "Microsoft YaHei"
 skinparam shadowing false
 
-|宿主 (Host Agent)|
 |验证方 (Verifier)|
 |facade (MemoryFacadeProtocol)|
 
@@ -283,15 +275,13 @@ endif
 
 @startuml facade-flow-query
 ' 对象清单
-'   宿主 (Host Agent): 系统级; 范围: 发起 write_task / write_detail / write_result / query 调用
-'   验证方 (Verifier): 系统级; 范围: dreaming / 用户 / 机械判断, 发起 verify_result 调用
+'   宿主 (Host Agent): 系统级; 范围: 发起 query 调用
 '   facade (MemoryFacadeProtocol): 边界级; 范围: 入参校验、公开异常抛出、部分成功与只读查询响应返回
 title query 独立边界流程\n依据 06 / 07 设计记录与 facade.md v1.0.0
 skinparam defaultFontName "Microsoft YaHei"
 skinparam shadowing false
 
 |宿主 (Host Agent)|
-|验证方 (Verifier)|
 |facade (MemoryFacadeProtocol)|
 
 |宿主 (Host Agent)|

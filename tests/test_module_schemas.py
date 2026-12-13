@@ -1,4 +1,4 @@
-"""七个业务模块 schema 公开契约的构造、边界、不可变性与 JSON 往返回归测试。"""
+"""三个业务模块 schema 公开契约的构造、边界、不可变性与 JSON 往返回归测试。"""
 
 from __future__ import annotations
 
@@ -10,11 +10,7 @@ import pytest
 from pydantic import BaseModel, ValidationError
 
 import memlab.transcript as transcript_pkg
-from memlab.injection.schemas import InjectionView
 from memlab.llm.schemas import RunnerOutput, RunnerUsage
-from memlab.notes.schemas import NoteMeta
-from memlab.relation.schemas import RelationRecord
-from memlab.representation.schemas import WikiLink
 from memlab.trace.schemas import (
     TRACE_ENTRY_ADAPTER,
     BaseTraceEntry,
@@ -285,88 +281,6 @@ def test_transcript_errors_and_protocol_exports() -> None:
     assert list(append_sig.parameters) == ["self", "event"]
     list_task_sig = inspect.signature(TranscriptStoreProtocol.list_by_task)
     assert list(list_task_sig.parameters) == ["self", "task_id"]
-
-
-def test_note_meta_contract() -> None:
-    """验证 notes 模块 NoteMeta 的构造、边界、不可变与往返。"""
-    meta = NoteMeta(path="a", size_bytes=0)
-    assert meta.path == "a"
-    assert meta.size_bytes == 0
-    _assert_frozen(meta, "size_bytes", 10)
-    _assert_json_roundtrip(meta)
-
-    non_empty_meta = NoteMeta(path="/memories/notes/a.md", size_bytes=128)
-    _assert_json_roundtrip(non_empty_meta)
-
-    with pytest.raises(ValidationError):
-        NoteMeta(path="", size_bytes=0)
-
-    with pytest.raises(ValidationError):
-        NoteMeta(path="/memories/notes/a.md", size_bytes=-1)
-
-
-def test_wiki_link_contract() -> None:
-    """验证 representation 模块 WikiLink 的默认值、边界、不可变与往返。"""
-    minimal = WikiLink(source_path="s", target_path="t")
-    assert minimal.label == ""
-    _assert_frozen(minimal, "label", "x")
-    _assert_json_roundtrip(minimal)
-
-    full = WikiLink(
-        source_path="/memories/wiki/a.md",
-        target_path="/memories/wiki/b.md",
-        label="See B",
-    )
-    _assert_json_roundtrip(full)
-
-    with pytest.raises(ValidationError):
-        WikiLink(source_path="", target_path="/memories/wiki/b.md")
-
-    with pytest.raises(ValidationError):
-        WikiLink(source_path="/memories/wiki/a.md", target_path="")
-
-
-def test_injection_view_contract() -> None:
-    """验证 injection 模块 InjectionView 的构造、边界、不可变与往返。"""
-    view = InjectionView(
-        content="",
-        exists=False,
-        truncated=False,
-        line_count=0,
-        byte_count=0,
-    )
-    assert view.line_count == 0
-    assert view.byte_count == 0
-    _assert_frozen(view, "exists", True)
-    _assert_json_roundtrip(view)
-
-    full = InjectionView(
-        content="# Index\n- item",
-        exists=True,
-        truncated=True,
-        line_count=2,
-        byte_count=14,
-    )
-    _assert_json_roundtrip(full)
-
-    with pytest.raises(ValidationError):
-        InjectionView(content="", exists=True, truncated=False, line_count=-1, byte_count=0)
-
-    with pytest.raises(ValidationError):
-        InjectionView(content="", exists=True, truncated=False, line_count=0, byte_count=-1)
-
-
-def test_relation_record_contract() -> None:
-    """验证 relation 模块 RelationRecord 的构造、边界、不可变与往返。"""
-    rec = RelationRecord(note_path="p", event_id="e")
-    _assert_frozen(rec, "event_id", "e2")
-    _assert_json_roundtrip(rec)
-
-    with pytest.raises(ValidationError):
-        RelationRecord(note_path="", event_id="evt-1")
-
-    with pytest.raises(ValidationError):
-        RelationRecord(note_path="/memories/notes/a.md", event_id="")
 
 
 def test_llm_schemas_contracts() -> None:
