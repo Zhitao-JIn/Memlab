@@ -1,0 +1,102 @@
+@startuml system-flow
+' 对象清单
+'   Host: 系统级; 范围: 宿主或验证方，调用 build_memory 与 MemoryFacadeProtocol
+'   Assembly: 装配级; 范围: build_memory 唯一装配函数（config/runtime/settings.json 与 prompts）
+'   HostAdapter: 入口适配层; 范围: HostFacade（校验与错误/信封映射，预留方法抛 FacadeNotImplementedError）
+'   Orchestrator: 编排层; 范围: ObservedWriteFlow + WriteFlow + ObservationLedger
+'   OutboundAdapters: 出站适配层; 范围: ObservedTranscriptTool / TranscriptTool 与 ObservedStateUpdateTool / StateUpdateTool
+'   BusinessStorageAndRunner: 业务模块; 范围: JsonlTranscriptStore、ScopedMemoryTool、LlmRunnerProtocol
+title memlab 系统入口主流程（MEM-24）
+skinparam defaultFontName "Microsoft YaHei"
+skinparam shadowing false
+
+|Host|
+|Assembly|
+|HostAdapter|
+|Orchestrator|
+|OutboundAdapters|
+|BusinessStorageAndRunner|
+
+|Host|
+start
+:调用 build_memory(data_root, model/runner);
+|Assembly|
+if (参数合法且配置/目录初始化成功?) then (否)
+  :抛出 ValueError 或 AssemblyError;
+  |Host|
+  :捕获装配异常;
+  stop
+else (是)
+  :装配适配层/编排层/账本与串行锁;
+  :返回 MemoryFacadeProtocol;
+endif
+
+|Host|
+if (调用接口?) then (write_task)
+  |HostAdapter|
+  if (边界校验通过?) then (否)
+    :抛出 FacadeInvalidFieldError;
+    stop
+  endif
+  |Orchestrator|
+  :加实例锁并建立独立观测上下文;
+  |OutboundAdapters|
+  :append_task;
+  |BusinessStorageAndRunner|
+  if (父任务有效且追加落盘成功?) then (否)
+    |HostAdapter|
+    :抛出 FacadeTaskNotFoundError 或 FacadeWriteError;
+    stop
+  endif
+  |Orchestrator|
+  |OutboundAdapters|
+  :snapshot;
+  |BusinessStorageAndRunner|
+  if (快照读取成功?) then (否)
+    |Orchestrator|
+    :短路返回 task_id + 零用量 + STATE_UPDATE_FAILED;
+    stop
+  endif
+  |Orchestrator|
+  :调用 prompt_loader() 读取更新状态提示词;
+  if (提示词加载成功?) then (否)
+    :短路返回 task_id + 零用量 + STATE_UPDATE_FAILED;
+    stop
+  endif
+  |OutboundAdapters|
+  :update_state (STATE 读写, NEW_TRACE/TRANSCRIPT 只读);
+  |BusinessStorageAndRunner|
+  :执行一次 runner 并校验 /memories/state.md;
+  if (状态更新成功?) then (是)
+    |HostAdapter|
+    :返回 WriteTaskResp(task_id, usage, error=None);
+  else (否)
+    |HostAdapter|
+    :返回 WriteTaskResp(task_id, usage, error=STATE_UPDATE_FAILED);
+  endif
+  stop
+elseif (write_detail)
+  |HostAdapter|
+  if (边界校验通过?) then (否)
+    :抛出 FacadeInvalidFieldError;
+    stop
+  endif
+  |Orchestrator|
+  :建立独立观测上下文;
+  |OutboundAdapters|
+  :append_detail;
+  |BusinessStorageAndRunner|
+  if (所属任务有效且追加成功?) then (是)
+    |HostAdapter|
+    :返回 WriteDetailResp(accepted=True);
+  else (否)
+    |HostAdapter|
+    :抛出 FacadeTaskNotFoundError 或 FacadeWriteError;
+  endif
+  stop
+else (write_result / verify_result / query)
+  |HostAdapter|
+  :立即抛出 FacadeNotImplementedError;
+  stop
+endif
+@enduml

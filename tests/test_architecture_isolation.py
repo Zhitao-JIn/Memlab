@@ -265,3 +265,74 @@ def test_legacy_facade_envelopes_removed_from_exports() -> None:
         assert not hasattr(schemas_mod, legacy_name), (
             f"Legacy symbol {legacy_name} should be removed from memlab.facade.schemas"
         )
+
+
+def test_orchestrator_and_adapters_respect_dependency_direction() -> None:
+    """AST 扫描确认 orchestrator、adapters 与业务模块严格遵守单向依赖隔离。"""
+    violations: list[str] = []
+    adapter_dirs = ("host", "transcript", "state_update")
+
+    # step 1: 业务模块不得导入 adapters 或 orchestrator
+    for owner in BUSINESS_MODULES:
+        owner_dir = SRC_MEMLAB_DIR / owner
+        for py_file in sorted(owner_dir.rglob("*.py")):
+            for mod_path in _collect_imported_modules(py_file):
+                if mod_path.startswith(("memlab.adapters", "memlab.orchestrator")):
+                    violations.append(f"{py_file.relative_to(SRC_MEMLAB_DIR)} imports {mod_path}")
+
+    # step 2: 不同 adapters/<x> 之间不得互相导入，且 adapters 不得导入 orchestrator
+    for adapter_name in adapter_dirs:
+        adapter_dir = SRC_MEMLAB_DIR / "adapters" / adapter_name
+        others = {f"memlab.adapters.{other}" for other in adapter_dirs if other != adapter_name}
+        for py_file in sorted(adapter_dir.rglob("*.py")):
+            for mod_path in _collect_imported_modules(py_file):
+                if mod_path.startswith("memlab.orchestrator"):
+                    violations.append(f"{py_file.relative_to(SRC_MEMLAB_DIR)} imports {mod_path}")
+                if any(mod_path == o or mod_path.startswith(f"{o}.") for o in others):
+                    violations.append(f"{py_file.relative_to(SRC_MEMLAB_DIR)} imports {mod_path}")
+
+    # step 3: orchestrator 不得直接导入任何业务模块或 anthropic SDK
+    orch_dir = SRC_MEMLAB_DIR / "orchestrator"
+    forbidden_orch = {f"memlab.{mod}" for mod in BUSINESS_MODULES}
+    for py_file in sorted(orch_dir.rglob("*.py")):
+        for mod_path in _collect_imported_modules(py_file):
+            if mod_path == "anthropic" or mod_path.startswith("anthropic."):
+                violations.append(f"{py_file.relative_to(SRC_MEMLAB_DIR)} imports {mod_path}")
+            if any(mod_path == f or mod_path.startswith(f"{f}.") for f in forbidden_orch):
+                violations.append(f"{py_file.relative_to(SRC_MEMLAB_DIR)} imports {mod_path}")
+
+    assert not violations, "Architecture isolation violations:\n" + "\n".join(violations)
+
+
+def test_importing_root_and_adapter_contracts_does_not_load_impl_or_sdk() -> None:
+    """验证导入根包、共享 schemas 与适配层契约出口时不加载具体实现或 anthropic SDK。"""
+    probe_code = (
+        "import importlib, sys\n"
+        "for name in (\n"
+        "    'memlab',\n"
+        "    'memlab.schemas',\n"
+        "    'memlab.adapters.host',\n"
+        "    'memlab.adapters.transcript',\n"
+        "    'memlab.adapters.state_update',\n"
+        "    'memlab.orchestrator',\n"
+        "):\n"
+        "    importlib.import_module(name)\n"
+        "forbidden_impls = (\n"
+        "    'memlab.adapters.host.host_facade',\n"
+        "    'memlab.adapters.transcript.transcript_tool',\n"
+        "    'memlab.adapters.transcript.mock',\n"
+        "    'memlab.adapters.state_update.state_update_tool',\n"
+        "    'memlab.adapters.state_update.mock',\n"
+        ")\n"
+        "leaked_impl = [m for m in forbidden_impls if m in sys.modules]\n"
+        "assert not leaked_impl, f'adapter implementations leaked: {leaked_impl}'\n"
+        "leaked = [m for m in sys.modules if m == 'anthropic' or m.startswith('anthropic.')]\n"
+        "assert not leaked, f'anthropic leaked: {leaked}'\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", probe_code],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"Adapter/orchestrator isolation failed:\n{proc.stderr}"

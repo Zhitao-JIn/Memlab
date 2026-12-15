@@ -7,11 +7,13 @@ required:
     - facade
     - trace
     - memory_tool
+    - orchestrator
   change_type:
     - spec
     - feature
   layer:
     - business
+    - orchestration
   files:
     format: list of repo-root-relative paths
 optional:

@@ -1,0 +1,19 @@
+@startuml transcript-adapter-dataflow
+' 对象清单（与 transcript.flow.puml 一致）
+'   Orchestrator: 编排层; 范围: 调用 TranscriptProtocol
+'   TranscriptTool: 出站适配器; 范围: 信封转换、视图组装与异常翻译
+'   TranscriptStore: 业务存储; 范围: TranscriptSnapshotStoreProtocol（append / snapshot）
+title adapters/transcript 出站适配数据流
+skinparam defaultFontName "Microsoft YaHei"
+skinparam shadowing false
+left to right direction
+
+rectangle "Orchestrator\n[编排层]" as Orchestrator
+rectangle "TranscriptTool\n[出站适配器]\nTranscriptProtocol" as TranscriptTool
+rectangle "TranscriptStore\n[业务存储]\nTranscriptSnapshotStoreProtocol" as TranscriptStore
+
+Orchestrator --> TranscriptTool : "AppendTaskReq | AppendDetailReq | SnapshotReq"
+TranscriptTool --> TranscriptStore : "append(TranscriptEvent) | snapshot()"
+TranscriptStore --> TranscriptTool : "已写入 TranscriptEvent | tuple[TranscriptEvent, ...]\n失败: TranscriptTaskNotFoundError | TranscriptStoreError"
+TranscriptTool --> Orchestrator : "AppendTaskResp(task_id, ViewRecord) |\nAppendDetailResp(event_id) | SnapshotResp(ViewRecord[])\n裁剪: task 用 event_id 作目录 UUID, detail/result 用 task_id\n失败: TranscriptReferenceError | TranscriptAppendError | TranscriptSnapshotError"
+@enduml

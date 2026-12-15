@@ -574,3 +574,13 @@ def test_facade_contract_imports_in_clean_subprocess_load_no_impl_or_sdk(
         check=False,
     )
     assert proc.returncode == 0, f"Isolation check failed for {export_module}:\n{proc.stderr}"
+
+
+def test_facade_not_implemented_error_lazy_export() -> None:
+    """验证 FacadeNotImplementedError 从 memlab.facade 懒加载导出并携带 operation 与稳定错误码。"""
+    from memlab.facade import FacadeError, FacadeNotImplementedError
+
+    err = FacadeNotImplementedError("query")
+    assert isinstance(err, FacadeError)
+    assert err.code == "FACADE_NOT_IMPLEMENTED"
+    assert err.operation == "query"

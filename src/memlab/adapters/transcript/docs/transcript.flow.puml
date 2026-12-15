@@ -1,0 +1,61 @@
+@startuml transcript-adapter-flow
+' 对象清单
+'   Orchestrator: 编排层; 范围: 调用 TranscriptProtocol
+'   TranscriptTool: 出站适配器; 范围: 信封转换、视图组装与异常翻译
+'   TranscriptStore: 业务存储; 范围: TranscriptSnapshotStoreProtocol（append / snapshot）
+title adapters/transcript 出站适配流程
+skinparam defaultFontName "Microsoft YaHei"
+skinparam shadowing false
+
+|Orchestrator|
+|TranscriptTool|
+|TranscriptStore|
+
+|Orchestrator|
+start
+if (操作类型?) then (append_task)
+  |TranscriptTool|
+  :转为待写入 task TranscriptEvent;
+  |TranscriptStore|
+  :append(event);
+  if (成功?) then (是)
+    |TranscriptTool|
+    :转为 ViewRecord(seq=0) 并返回 AppendTaskResp;
+  else (TranscriptTaskNotFoundError)
+    |TranscriptTool|
+    :抛出 TranscriptReferenceError(field='parent_task_id');
+  else (TranscriptStoreError)
+    |TranscriptTool|
+    :记录脱敏 warning 并抛出 TranscriptAppendError;
+  endif
+  stop
+elseif (append_detail)
+  |TranscriptTool|
+  :转为待写入 detail TranscriptEvent;
+  |TranscriptStore|
+  :append(event);
+  if (成功?) then (是)
+    |TranscriptTool|
+    :返回 AppendDetailResp(event_id);
+  else (TranscriptTaskNotFoundError)
+    |TranscriptTool|
+    :抛出 TranscriptReferenceError(field='task_id');
+  else (TranscriptStoreError)
+    |TranscriptTool|
+    :记录脱敏 warning 并抛出 TranscriptAppendError;
+  endif
+  stop
+else (snapshot)
+  |TranscriptTool|
+  |TranscriptStore|
+  :snapshot();
+  if (成功?) then (是)
+    |TranscriptTool|
+    :批量转为有序 ViewRecord 元组并返回 SnapshotResp;
+  else (TranscriptStoreError)
+    |TranscriptTool|
+    :记录脱敏 warning 并抛出 TranscriptSnapshotError;
+  endif
+  stop
+endif
+@enduml

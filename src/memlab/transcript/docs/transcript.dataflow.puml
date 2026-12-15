@@ -14,4 +14,7 @@ TranscriptStore --> Caller : append 失败: TranscriptTaskNotFoundError | Transc
 Caller --> TranscriptStore : list_by_task: str\n裁剪：非空规范 UUID task_id
 TranscriptStore --> Caller : list_by_task 返回: list[TranscriptEvent]\n裁剪：返回任务本身与直属 detail/result，按物理行号 seq 升序
 TranscriptStore --> Caller : list_by_task 失败: TranscriptTaskNotFoundError | TranscriptStoreError\n裁剪：task_id 非法/缺失、非普通文件或存在损坏/半行时抛错
+Caller --> TranscriptStore : snapshot()\n裁剪：无入参，在根锁内枚举全部规范 <uuid>.jsonl
+TranscriptStore --> Caller : snapshot 返回: tuple[TranscriptEvent, ...]\n裁剪：按任务 UUID 字典序及任务内 seq 升序（空库返回空元组）
+TranscriptStore --> Caller : snapshot 失败: TranscriptStoreError\n裁剪：遇到非法候选对象、损坏文件或 I/O 失败时不交付残缺快照
 @enduml

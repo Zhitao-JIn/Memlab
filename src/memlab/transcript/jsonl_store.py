@@ -26,6 +26,15 @@ _ROOT_LOCKS_GUARD = threading.Lock()
 _ROOT_LOCKS: dict[Path, threading.RLock] = {}
 
 
+def _is_canonical_uuid(value: str) -> bool:
+    """判断字符串是否为小写带连字符的规范 UUID。"""
+    try:
+        parsed = UUID(value)
+    except ValueError:
+        return False
+    return str(parsed) == value
+
+
 def _get_root_lock(root_dir: Path) -> threading.RLock:
     """获取同一根目录在当前进程内共享的可重入互斥锁。"""
     with _ROOT_LOCKS_GUARD:
@@ -136,6 +145,51 @@ class JsonlTranscriptStore:
             for idx, item in enumerate(events)
         ), "list_by_task output violated layout contract"
         return events
+
+    def snapshot(self) -> tuple[TranscriptEvent, ...]:
+        """在根锁内枚举全部规范 <uuid>.jsonl 任务文件并生成只读一致快照。
+
+        承诺:
+            按任务 UUID 字典序及任务内 seq 升序返回全库已写入 TranscriptEvent 元组；
+            空库返回空元组。
+        失败:
+            根目录列举失败、存在非法候选对象、任务文件损坏或 I/O 读取失败时抛出
+            TranscriptStoreError，不交付残缺快照。
+        前置:
+            存储根目录已完成初始化。
+        """
+        with self._lock:
+            candidates = self._collect_snapshot_candidates()
+            events: list[TranscriptEvent] = []
+            for task_id, task_path in candidates:
+                events.extend(
+                    self._read_task_events(task_path, task_id, operation="snapshot")
+                )
+
+        result = tuple(events)
+        assert all(
+            item.event_id is not None and item.seq is not None for item in result
+        ), "snapshot must only contain persisted events"
+        return result
+
+    def _collect_snapshot_candidates(self) -> list[tuple[str, Path]]:
+        """枚举根目录直接子级中命名为规范 <uuid>.jsonl 的候选项并按 UUID 字典序排列。"""
+        try:
+            entries = list(self._root_dir.iterdir())
+        except OSError as exc:
+            self._log_failure(operation="snapshot", exc=exc)
+            raise TranscriptStoreError("Failed to list transcript root directory") from exc
+
+        candidates: list[tuple[str, Path]] = []
+        for entry in entries:
+            if not entry.name.endswith(".jsonl"):
+                continue
+            stem = entry.name[:-6]
+            if not _is_canonical_uuid(stem):
+                continue
+            candidates.append((stem, entry))
+        candidates.sort(key=lambda item: item[0])
+        return candidates
 
     def _init_root_dir(self, root_dir: str | Path) -> Path:
         """解析根目录绝对路径并确保其存在且为普通目录。"""

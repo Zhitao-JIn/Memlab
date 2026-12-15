@@ -593,3 +593,32 @@ def test_reopen_preserves_named_timezone_and_fold(
     assert restored_detail.occurred_at.tzinfo == berlin
     assert restored_detail.occurred_at.fold == 0
     assert restored_detail.occurred_at.utcoffset() == timedelta(hours=2)
+
+
+def test_snapshot_returns_empty_and_sorted_events_and_rejects_corrupt_candidates(
+    tmp_path: Path,
+) -> None:
+    """验证 snapshot 返回空库空元组、按任务 UUID 与 seq 排序，并拒绝损坏或非法候选对象。"""
+    store = JsonlTranscriptStore(tmp_path / "transcripts")
+    assert store.snapshot() == ()
+
+    t1 = store.append(TranscriptEvent(kind="task", scope="s/1", text="t1"))
+    t2 = store.append(TranscriptEvent(kind="task", scope="s/2", text="t2"))
+    assert t1.event_id is not None and t2.event_id is not None
+    d1 = store.append(TranscriptEvent(kind="detail", task_id=t1.event_id, text="d1"))
+
+    # 非规范名称文件被忽略
+    (tmp_path / "transcripts" / "notes.txt").write_text("ignore", encoding="utf-8")
+
+    snap = store.snapshot()
+    expected_ids = sorted([t1.event_id, t2.event_id])
+    if expected_ids[0] == t1.event_id:
+        assert snap == (t1, d1, t2)
+    else:
+        assert snap == (t2, t1, d1)
+
+    # 非法候选目录 <uuid>.jsonl 触发 TranscriptStoreError
+    bad_dir = tmp_path / "transcripts" / f"{uuid4()}.jsonl"
+    bad_dir.mkdir()
+    with pytest.raises(TranscriptStoreError):
+        store.snapshot()

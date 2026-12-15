@@ -1,0 +1,24 @@
+@startuml state-update-adapter-dataflow
+' 对象清单（与 state_update.flow.puml 一致）
+'   Orchestrator: 编排层; 范围: 调用 StateUpdateProtocol
+'   StateUpdateTool: 出站适配器; 范围: 构造限定权限 ScopedMemoryTool、调用 runner 并校验 state.md
+'   MemoryTool: 业务工具; 范围: ScopedMemoryTool（STATE 读写, NEW_TRACE/TRANSCRIPT 只读）
+'   LlmRunner: 模型循环; 范围: LlmRunnerProtocol（真实 AnthropicToolRunner 或 FakeLlmRunner）
+title adapters/state_update 出站适配数据流
+skinparam defaultFontName "Microsoft YaHei"
+skinparam shadowing false
+left to right direction
+
+rectangle "Orchestrator\n[编排层]" as Orchestrator
+rectangle "StateUpdateTool\n[出站适配器]\nStateUpdateProtocol" as StateUpdateTool
+rectangle "MemoryTool\n[业务工具]\nScopedMemoryTool" as MemoryTool
+rectangle "LlmRunner\n[模型循环]\nmax_tokens=16000, max_iterations=20" as LlmRunner
+
+Orchestrator --> StateUpdateTool : "UpdateStateReq(task_id, scope,\nsystem_prompt, new_trace, transcript)"
+StateUpdateTool --> MemoryTool : "MemoryScope(read={STATE, NEW_TRACE, TRANSCRIPT},\nwrite={STATE}) + MemoryViewRecord[]"
+StateUpdateTool --> LlmRunner : "system_prompt + 用户消息(仅 UUID/scope/逻辑路径)\n+ ScopedMemoryTool"
+LlmRunner --> MemoryTool : "view / create / str_replace / insert / delete / rename\n裁剪: 仅 STATE 可写，视图只读"
+LlmRunner --> StateUpdateTool : "RunnerOutput(Usage) | RunnerError(code, Usage)"
+MemoryTool --> StateUpdateTool : "view('/memories/state.md')\n校验首行 '# 当前任务 <task_id>' + 非空正文"
+StateUpdateTool --> Orchestrator : "UpdateStateResp(Usage) |\nStateToolError(0) | StateRunnerError(Usage) | StateOutputError(Usage)"
+@enduml
