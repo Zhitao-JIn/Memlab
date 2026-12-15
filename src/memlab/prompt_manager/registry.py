@@ -7,24 +7,37 @@ import json
 from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from memlab.prompt_manager.errors import PromptRegistryError
 
-PromptCheckStatus = Literal["matched", "changed"]
+PromptKind = Literal["local", "external"]
+PromptCheckStatus = Literal["matched", "changed", "external_unverified"]
 
 
 class PromptEntry(BaseModel):
-    """单条提示词登记项。"""
+    """单条提示词登记项（支持本地模板与外部受管提示词）。"""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     owner: str = Field(min_length=1)
-    path: str = Field(min_length=1)
+    kind: PromptKind = "local"
+    path: str | None = Field(default=None, min_length=1)
+    external_id: str | None = Field(default=None, min_length=1)
     version: str = Field(min_length=1)
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+    @model_validator(mode="after")
+    def _validate_kind_fields(self) -> Self:
+        """校验 local 条目必须提供 path、external 条目必须提供 external_id 且互不混填。"""
+        if self.kind == "local":
+            if self.path is None or self.external_id is not None:
+                raise ValueError("local prompt entry requires path and forbids external_id")
+        elif self.external_id is None or self.path is not None:
+            raise ValueError("external prompt entry requires external_id and forbids path")
+        return self
 
 
 class PromptRegistryDocument(BaseModel):
@@ -41,10 +54,12 @@ class PromptCheckItem:
 
     name: str
     owner: str
+    kind: PromptKind
     version: str
-    path: str
+    path: str | None
+    external_id: str | None
     expected_sha256: str
-    actual_sha256: str
+    actual_sha256: str | None
     status: PromptCheckStatus
 
 
@@ -131,13 +146,15 @@ def verify_prompt_registry(
     registry_path: Path | None = None,
     repo_root: Path | None = None,
 ) -> tuple[PromptCheckItem, ...]:
-    """校验提示词登记清单格式及所有已登记模板的 SHA-256 指纹。
+    """校验提示词登记清单格式、本地模板 SHA-256 指纹与外部提示词登记条目。
 
     承诺:
-        读取并解析登记文件，逐项读取模板字节并比对 SHA-256，返回不可变校验结果元组。
+        读取并解析登记文件；对 kind='local' 逐项读取本地模板字节并比对 SHA-256（返回 matched
+        或 changed）；对 kind='external' 仅校验登记字段与参考指纹格式，不访问网络或寻找本地
+        模板文件，返回 status='external_unverified' 与 actual_sha256=None。
     失败:
-        登记文件缺失/非合法 JSON 子集/字段校验失败，或模板文件缺失/不可读时抛出
-        PromptRegistryError；指纹变化不抛错而标记 status='changed'。
+        登记文件缺失/非合法 JSON 子集/字段校验失败，或本地模板文件缺失/不可读时抛出
+        PromptRegistryError；本地指纹变化与外部条目均不抛错。
     前置:
         registry_path 与 repo_root 为可选 Path 或 None。
     """
@@ -157,6 +174,23 @@ def verify_prompt_registry(
 
     results: list[PromptCheckItem] = []
     for name, entry in sorted(doc.prompts.items()):
+        if entry.kind == "external":
+            results.append(
+                PromptCheckItem(
+                    name=name,
+                    owner=entry.owner,
+                    kind=entry.kind,
+                    version=entry.version,
+                    path=None,
+                    external_id=entry.external_id,
+                    expected_sha256=entry.sha256,
+                    actual_sha256=None,
+                    status="external_unverified",
+                )
+            )
+            continue
+
+        assert entry.path is not None
         template_bytes = _read_template_bytes(entry.path, effective_root)
         actual_sha256 = hashlib.sha256(template_bytes).hexdigest()
         status: PromptCheckStatus = "matched" if actual_sha256 == entry.sha256 else "changed"
@@ -164,8 +198,10 @@ def verify_prompt_registry(
             PromptCheckItem(
                 name=name,
                 owner=entry.owner,
+                kind=entry.kind,
                 version=entry.version,
                 path=entry.path,
+                external_id=None,
                 expected_sha256=entry.sha256,
                 actual_sha256=actual_sha256,
                 status=status,

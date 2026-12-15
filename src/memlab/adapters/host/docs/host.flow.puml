@@ -1,46 +1,36 @@
-@startuml host-adapter-flow
+@startuml host-flow
 ' 对象清单
-'   Caller: 宿主或验证方; 范围: 传入 facade.schemas 请求调用 MemoryFacadeProtocol
-'   HostFacade: 入口适配器; 范围: 边界校验、请求/响应转换、错误翻译与预留方法拦截
-'   WriteFlowPort: 编排协议; 范围: WriteFlowProtocol（write_task / write_detail）
+'   FacadeCaller: 门面调用方; 范围: 传入公开 Req 并接收公开 Resp 或 FacadeError
+'   HostFacade: 入口适配器; 范围: 重校验请求、公开模型 <-> adapters/host 内部信封、错误翻译
+'   WriteFlowProtocol: 编排协议; 范围: write_task / write_detail / write_result / verify_result
 title adapters/host 入口适配流程
 skinparam defaultFontName "Microsoft YaHei"
 skinparam shadowing false
 
-|Caller|
+|FacadeCaller|
 |HostFacade|
-|WriteFlowPort|
+|WriteFlowProtocol|
 
-|Caller|
+|FacadeCaller|
 start
-if (调用方法?) then (write_task / write_detail)
-  |HostFacade|
-  if (边界重新校验通过?) then (否)
-    :抛出 FacadeInvalidFieldError;
-    |Caller|
-    :捕获 FacadeInvalidFieldError;
-    stop
-  endif
-  :转换为 adapters/host 信封;
-  |WriteFlowPort|
-  :执行 write_task 或 write_detail;
-  if (返回成功?) then (是)
-    |HostFacade|
-    :映射为 FacadeWriteTaskResp / FacadeWriteDetailResp;
-    |Caller|
-    :接收响应;
-  else (抛出 WriteFlowError)
-    |HostFacade|
-    :翻译为 FacadeTaskNotFoundError 或 FacadeWriteError;
-    |Caller|
-    :捕获 facade 具名错误;
-  endif
-  stop
-else (write_result / verify_result / query)
-  |HostFacade|
-  :立即抛出 FacadeNotImplementedError(operation);
-  |Caller|
-  :捕获 FacadeNotImplementedError;
+|HostFacade|
+if (目标方法为 query?) then (是)
+  :抛出 FacadeNotImplementedError('query');
   stop
 endif
+:调用 _revalidate_boundary_request 重校验请求与嵌套元数据;
+if (校验通过?) then (否)
+  :抛出 FacadeInvalidFieldError;
+  stop
+endif
+:转换为内部信封并调用 WriteFlowProtocol;
+|WriteFlowProtocol|
+:执行对应写流程;
+|HostFacade|
+if (捕获 WriteFlowError?) then (是)
+  :映射为 FacadeTaskNotFoundError 或 FacadeWriteError;
+  stop
+endif
+:转换为公开 Resp 并返回;
+stop
 @enduml

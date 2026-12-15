@@ -1,84 +1,20 @@
-@startuml facade-dataflow-write-task
+@startuml facade-dataflow
 ' 对象清单
-'   宿主 (Host Agent): 系统级; 范围: 发起 write_task 调用
-'   facade (MemoryFacadeProtocol): 边界级; 范围: 入参校验、公开异常抛出、部分成功与只读查询响应返回
-title write_task 独立边界数据流\n依据 06 / 07 设计记录与 facade.md v1.0.0
+'   Caller: 宿主或验证方; 范围: 调用 MemoryFacadeProtocol
+'   HostFacade: 入口适配器; 范围: 边界校验与转发（仅 query 抛 FacadeNotImplementedError）
+'   WriteFlowPort: 内部协议; 范围: WriteFlowProtocol
+title facade 门面数据流（v1.2.0）
 skinparam defaultFontName "Microsoft YaHei"
 skinparam shadowing false
-left to right direction
 
-rectangle "宿主 (Host Agent)\n[系统级]" as Host
-rectangle "facade (MemoryFacadeProtocol)\n[边界级]\n(frozen=True, extra='forbid')" as Facade
+participant Caller
+participant HostFacade
+participant WriteFlowPort
 
-Host --> Facade : "WriteTaskReq\n(text, scope, parent_task_id?,\noccurred_at?, metadata, payload_json)\n禁 event_id/seq/kind"
-Facade --> Host : "WriteTaskResp\n(task_id: UUID, usage: FacadeUsage,\nerror?: STATE_UPDATE_FAILED)"
-Facade ..> Host : "write_task:\nFacadeInvalidFieldError /\nFacadeTaskNotFoundError /\nFacadeWriteError"
-@enduml
-
-@startuml facade-dataflow-write-detail
-' 对象清单
-'   宿主 (Host Agent): 系统级; 范围: 发起 write_detail 调用
-'   facade (MemoryFacadeProtocol): 边界级; 范围: 入参校验、公开异常抛出、部分成功与只读查询响应返回
-title write_detail 独立边界数据流\n依据 06 / 07 设计记录与 facade.md v1.0.0
-skinparam defaultFontName "Microsoft YaHei"
-skinparam shadowing false
-left to right direction
-
-rectangle "宿主 (Host Agent)\n[系统级]" as Host
-rectangle "facade (MemoryFacadeProtocol)\n[边界级]\n(frozen=True, extra='forbid')" as Facade
-
-Host --> Facade : "WriteDetailReq\n(task_id: UUID, text,\noccurred_at?, metadata, payload_json)\n禁 scope/event_id/seq/kind"
-Facade --> Host : "WriteDetailResp\n(accepted=True)"
-Facade ..> Host : "write_detail:\nFacadeInvalidFieldError /\nFacadeTaskNotFoundError /\nFacadeWriteError"
-@enduml
-
-@startuml facade-dataflow-write-result
-' 对象清单
-'   宿主 (Host Agent): 系统级; 范围: 发起 write_result 调用
-'   facade (MemoryFacadeProtocol): 边界级; 范围: 入参校验、公开异常抛出、部分成功与只读查询响应返回
-title write_result 独立边界数据流\n依据 06 / 07 设计记录与 facade.md v1.0.0
-skinparam defaultFontName "Microsoft YaHei"
-skinparam shadowing false
-left to right direction
-
-rectangle "宿主 (Host Agent)\n[系统级]" as Host
-rectangle "facade (MemoryFacadeProtocol)\n[边界级]\n(frozen=True, extra='forbid')" as Facade
-
-Host --> Facade : "WriteResultReq\n(task_id: UUID, estimated_result,\nestimated_reason, occurred_at?,\nmetadata, payload_json)\n禁 scope/验证字段/event_id/seq/kind"
-Facade --> Host : "WriteResultResp\n(accepted=True, usage: FacadeUsage,\nerror?: NOTE_WRITE_FAILED |\nINDEX_UPDATE_FAILED | STATE_UPDATE_FAILED)"
-Facade ..> Host : "write_result:\nFacadeInvalidFieldError /\nFacadeTaskNotFoundError /\nFacadeWriteError / FacadeNotImplementedError"
-@enduml
-
-@startuml facade-dataflow-verify-result
-' 对象清单
-'   验证方 (Verifier): 系统级; 范围: dreaming / 用户 / 机械判断, 发起 verify_result 调用
-'   facade (MemoryFacadeProtocol): 边界级; 范围: 入参校验、公开异常抛出、部分成功与只读查询响应返回
-title verify_result 独立边界数据流\n依据 06 / 07 设计记录与 facade.md v1.0.0
-skinparam defaultFontName "Microsoft YaHei"
-skinparam shadowing false
-left to right direction
-
-rectangle "验证方 (Verifier)\n[系统级]" as Verifier
-rectangle "facade (MemoryFacadeProtocol)\n[边界级]\n(frozen=True, extra='forbid')" as Facade
-
-Verifier --> Facade : "VerifyResultReq\n(task_id: UUID, verified_result,\nverified_reason, verifier,\noccurred_at?, metadata, payload_json)\n禁 scope/估计字段/event_id/seq/kind"
-Facade --> Verifier : "VerifyResultResp\n(accepted=True, usage: FacadeUsage,\nerror?: NOTE_WRITE_FAILED | INDEX_UPDATE_FAILED)"
-Facade ..> Verifier : "verify_result:\nFacadeInvalidFieldError /\nFacadeTaskNotFoundError /\nFacadeWriteError / FacadeNotImplementedError"
-@enduml
-
-@startuml facade-dataflow-query
-' 对象清单
-'   宿主 (Host Agent): 系统级; 范围: 发起 query 调用
-'   facade (MemoryFacadeProtocol): 边界级; 范围: 入参校验、公开异常抛出、部分成功与只读查询响应返回
-title query 独立边界数据流\n依据 06 / 07 设计记录与 facade.md v1.0.0
-skinparam defaultFontName "Microsoft YaHei"
-skinparam shadowing false
-left to right direction
-
-rectangle "宿主 (Host Agent)\n[系统级]" as Host
-rectangle "facade (MemoryFacadeProtocol)\n[边界级]\n(frozen=True, extra='forbid')" as Facade
-
-Host --> Facade : "QueryReq\n(context: 非空字符串)\n只读, 禁额外字段"
-Facade --> Host : "QueryResp\n(answer, usage: FacadeUsage,\nerror?: QUERY_FAILED)\n有 error 时 answer 必为 ''"
-Facade ..> Host : "query:\nFacadeInvalidFieldError /\nFacadeNotImplementedError"
+Caller -> HostFacade : WriteTaskReq / WriteDetailReq / WriteResultReq / VerifyResultReq
+HostFacade -> WriteFlowPort : 内部信封 (WriteTaskReq / WriteDetailReq / WriteResultReq / VerifyResultReq)
+WriteFlowPort --> HostFacade : 内部 Resp(Usage, 可选错误) 或 WriteFlowError
+HostFacade --> Caller : 公开 Resp(FacadeUsage, FacadeFailure) 或 FacadeInvalidFieldError / FacadeTaskNotFoundError / FacadeWriteError
+Caller -> HostFacade : QueryReq
+HostFacade --> Caller : FacadeNotImplementedError(operation='query')
 @enduml

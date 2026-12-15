@@ -1,0 +1,53 @@
+@startuml note-write-flow
+' 对象清单
+'   Orchestrator: 编排层; 范围: 传入 WriteNoteReq 并接收 WriteNoteResp 或 NoteWriteError
+'   NoteWriteTool: 出站适配器; 范围: 构造单文件受限 ScopedMemoryTool、调用 runner 并校验笔记格式
+'   MemoryTool: 记忆工具; 范围: 仅读 STATE/NEW_TRACE/NOTES，仅写 /memories/notes/<task_id>.md
+'   Runner: 模型运行器; 范围: LlmRunnerProtocol
+title adapters/note_write 适配流程
+skinparam defaultFontName "Microsoft YaHei"
+skinparam shadowing false
+
+|Orchestrator|
+|NoteWriteTool|
+|MemoryTool|
+|Runner|
+
+|Orchestrator|
+start
+|NoteWriteTool|
+:接收 WriteNoteReq(task_id, result_seq, result_source, new_trace);
+|MemoryTool|
+:构造 ScopedMemoryTool(allowed_write_path=/memories/notes/<task_id>.md);
+if (初始化成功?) then (否)
+  |NoteWriteTool|
+  :抛出 NoteToolError(ZERO_USAGE);
+  |Orchestrator|
+  stop
+endif
+|NoteWriteTool|
+:构造用户消息（task_id, result_seq, result_source, 虚拟路径）;
+|Runner|
+:run(system_prompt, user_message, memory_tool);
+|MemoryTool|
+:执行模型发起的 view / create / str_replace / insert 并返回结果;
+|Runner|
+if (runner 成功?) then (否)
+  |NoteWriteTool|
+  :抛出 NoteRunnerError(脱敏说明, 下游 code, usage);
+  |Orchestrator|
+  stop
+endif
+|NoteWriteTool|
+|MemoryTool|
+:检查 has_written 并 view(/memories/notes/<task_id>.md);
+|NoteWriteTool|
+if (已写入且首行/序号/来源/空行/正文有效?) then (否)
+  :抛出 NoteOutputError(usage);
+  |Orchestrator|
+  stop
+endif
+:返回 WriteNoteResp(usage);
+|Orchestrator|
+stop
+@enduml

@@ -1,19 +1,24 @@
-@startuml host-adapter-dataflow
-' 对象清单（与 host.flow.puml 一致）
-'   Caller: 宿主或验证方; 范围: 传入 facade.schemas 请求调用 MemoryFacadeProtocol
-'   HostFacade: 入口适配器; 范围: 边界校验、请求/响应转换、错误翻译与预留方法拦截
-'   WriteFlowPort: 编排协议; 范围: WriteFlowProtocol（write_task / write_detail）
-title adapters/host 入口适配数据流
+@startuml host-dataflow
+' 对象清单
+'   FacadeCaller: 门面调用方; 范围: 传入公开 Req 并接收公开 Resp 或 FacadeError
+'   HostFacade: 入口适配器; 范围: 重校验请求、公开模型 <-> adapters/host 内部信封、错误翻译
+'   WriteFlowProtocol: 编排协议; 范围: write_task / write_detail / write_result / verify_result
+title adapters/host 数据流
 skinparam defaultFontName "Microsoft YaHei"
 skinparam shadowing false
-left to right direction
 
-rectangle "Caller\n[宿主/验证方]" as Caller
-rectangle "HostFacade\n[入口适配器]\nMemoryFacadeProtocol" as HostFacade
-rectangle "WriteFlowPort\n[编排协议]\nWriteFlowProtocol" as WriteFlowPort
+participant FacadeCaller
+participant HostFacade
+participant WriteFlowProtocol
 
-Caller --> HostFacade : "facade.schemas Req\n(WriteTaskReq / WriteDetailReq /\nWriteResultReq / VerifyResultReq / QueryReq)"
-HostFacade --> WriteFlowPort : "adapters/host.schemas\nWriteTaskReq | WriteDetailReq\n(仅边界校验通过后转发)"
-WriteFlowPort --> HostFacade : "WriteTaskResp(Usage, state_error?) |\nWriteDetailResp | WriteFlowError"
-HostFacade --> Caller : "facade.schemas Resp\n错误: FacadeInvalidFieldError | FacadeTaskNotFoundError |\nFacadeWriteError | FacadeNotImplementedError"
+FacadeCaller -> HostFacade : 公开 WriteTaskReq / WriteDetailReq / WriteResultReq / VerifyResultReq
+alt 边界重校验失败
+  HostFacade --> FacadeCaller : FacadeInvalidFieldError(field)
+else 边界重校验通过
+  HostFacade -> WriteFlowProtocol : adapters/host.WriteTaskReq / WriteDetailReq / WriteResultReq / VerifyResultReq
+  WriteFlowProtocol --> HostFacade : adapters/host.WriteTaskResp / WriteDetailResp / WriteResultResp / VerifyResultResp 或 WriteFlowError
+  HostFacade --> FacadeCaller : 公开 WriteTaskResp / WriteDetailResp / WriteResultResp / VerifyResultResp 或 FacadeTaskNotFoundError / FacadeWriteError
+end
+FacadeCaller -> HostFacade : QueryReq
+HostFacade --> FacadeCaller : FacadeNotImplementedError(operation='query')
 @enduml

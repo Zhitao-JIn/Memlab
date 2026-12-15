@@ -1,11 +1,10 @@
-版本：v1.1.0
-摘要：facade 模块 1.1 契约：在 v1.0.0 基础上新增 FacadeNotImplementedError（错误码 FACADE_NOT_IMPLEMENTED，携带 operation），明确本阶段装配实现中 write_result、verify_result、query 暂未开放并立即抛出该错误且无副作用。
+版本：v1.2.0
+摘要：facade 模块 1.2 契约：启用 write_result 与 verify_result 正式实现（仅 query 仍抛出 FacadeNotImplementedError）。
 
 # facade 模块 spec
 
-## 变更说明（v1.0.0 -> v1.1.0）
-- **向后兼容新增**：`memlab.facade` 懒加载出口新增 `FacadeNotImplementedError(FacadeError)`，固定 `code="FACADE_NOT_IMPLEMENTED"`，携带 `operation: str` 属性。
-- **阶段性可用边界**：`write_result`、`verify_result`、`query` 的请求/响应模型及后续正式语义保持 v1.0.0 不变；在当前阶段未实现这些方法的装配实例中，调用它们会立即抛出 `FacadeNotImplementedError` 且不产生任何追加、查询、模型或状态副作用。
+## 变更说明（v1.1.0 -> v1.2.0）
+- **接口启用**：`write_result` 与 `verify_result` 在装配实例中正式可用；仅 `query` 仍抛出 `FacadeNotImplementedError(operation="query")`。
 
 ## 对外契约
 

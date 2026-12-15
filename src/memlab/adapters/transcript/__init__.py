@@ -6,24 +6,35 @@ from memlab.adapters.transcript.errors import (
     TranscriptReferenceError,
     TranscriptRefField,
     TranscriptSnapshotError,
+    TranscriptTaskReadError,
 )
 from memlab.adapters.transcript.interface import TranscriptProtocol
 from memlab.adapters.transcript.schemas import (
     AppendDetailReq,
     AppendDetailResp,
+    AppendResultReq,
+    AppendResultResp,
     AppendTaskReq,
     AppendTaskResp,
+    ListTaskRecordsReq,
+    ListTaskRecordsResp,
     MetadataPair,
     SnapshotReq,
     SnapshotResp,
+    TranscriptResultValue,
+    TranscriptVerifier,
     ViewRecord,
 )
 
 __all__ = [
     "AppendDetailReq",
     "AppendDetailResp",
+    "AppendResultReq",
+    "AppendResultResp",
     "AppendTaskReq",
     "AppendTaskResp",
+    "ListTaskRecordsReq",
+    "ListTaskRecordsResp",
     "MetadataPair",
     "SnapshotReq",
     "SnapshotResp",
@@ -32,6 +43,9 @@ __all__ = [
     "TranscriptProtocol",
     "TranscriptRefField",
     "TranscriptReferenceError",
+    "TranscriptResultValue",
     "TranscriptSnapshotError",
+    "TranscriptTaskReadError",
+    "TranscriptVerifier",
     "ViewRecord",
 ]

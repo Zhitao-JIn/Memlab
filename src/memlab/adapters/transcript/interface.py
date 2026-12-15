@@ -7,8 +7,12 @@ from typing import Protocol
 from memlab.adapters.transcript.schemas import (
     AppendDetailReq,
     AppendDetailResp,
+    AppendResultReq,
+    AppendResultResp,
     AppendTaskReq,
     AppendTaskResp,
+    ListTaskRecordsReq,
+    ListTaskRecordsResp,
     SnapshotReq,
     SnapshotResp,
 )
@@ -40,6 +44,31 @@ class TranscriptProtocol(Protocol):
             存储或转换失败抛出 TranscriptAppendError。
         前置:
             req 为合法的 AppendDetailReq 信封。
+        """
+        ...
+
+    def append_result(self, req: AppendResultReq) -> AppendResultResp:
+        """追加任务结果记录并返回 event_id、继承的 scope 与对应的 ViewRecord。
+
+        承诺:
+            校验所属任务存在并继承任务 scope 后追加估计或验证结果记录。
+        失败:
+            所属任务不存在或非任务记录时抛出 TranscriptReferenceError(field='task_id')；
+            存储或转换失败抛出 TranscriptAppendError。
+        前置:
+            req 为合法的 AppendResultReq 信封。
+        """
+        ...
+
+    def list_task_records(self, req: ListTaskRecordsReq) -> ListTaskRecordsResp:
+        """按任务读取 seq <= through_seq 的有序轨迹记录。
+
+        承诺:
+            返回所属任务（含任务本身、细节与结果）中 seq <= through_seq 的有序 ViewRecord 元组。
+        失败:
+            任务不存在、存储读取或记录转换失败时抛出 TranscriptTaskReadError。
+        前置:
+            req 为合法的 ListTaskRecordsReq 信封。
         """
         ...
 

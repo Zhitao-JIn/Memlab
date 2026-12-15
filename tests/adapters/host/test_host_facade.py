@@ -8,10 +8,16 @@ from typing import Any, cast
 import pytest
 
 from memlab.adapters.host import (
+    VerifyResultFailure,
+    VerifyResultReq,
+    VerifyResultResp,
     WriteDetailReq,
     WriteDetailResp,
     WriteFlowError,
     WritePersistenceError,
+    WriteResultFailure,
+    WriteResultReq,
+    WriteResultResp,
     WriteTaskReferenceError,
     WriteTaskReq,
     WriteTaskResp,
@@ -29,11 +35,15 @@ from memlab.facade.schemas import (
 )
 from memlab.facade.schemas import (
     QueryReq,
-    VerifyResultReq,
-    WriteResultReq,
+)
+from memlab.facade.schemas import (
+    VerifyResultReq as FacadeVerifyResultReq,
 )
 from memlab.facade.schemas import (
     WriteDetailReq as FacadeWriteDetailReq,
+)
+from memlab.facade.schemas import (
+    WriteResultReq as FacadeWriteResultReq,
 )
 from memlab.facade.schemas import (
     WriteTaskReq as FacadeWriteTaskReq,
@@ -51,6 +61,8 @@ class _MockWriteFlow:
         self,
         *,
         task_resp: WriteTaskResp | None = None,
+        result_resp: WriteResultResp | None = None,
+        verify_resp: VerifyResultResp | None = None,
         error: WriteFlowError | None = None,
     ) -> None:
         self._task_resp = task_resp or WriteTaskResp(
@@ -58,9 +70,21 @@ class _MockWriteFlow:
             usage=Usage(input_tokens=12, output_tokens=7),
             state_error=None,
         )
+        self._result_resp = result_resp or WriteResultResp(
+            accepted=True,
+            usage=Usage(input_tokens=15, output_tokens=8),
+            error=None,
+        )
+        self._verify_resp = verify_resp or VerifyResultResp(
+            accepted=True,
+            usage=Usage(input_tokens=10, output_tokens=4),
+            error=None,
+        )
         self._error = error
         self.task_reqs: list[WriteTaskReq] = []
         self.detail_reqs: list[WriteDetailReq] = []
+        self.result_reqs: list[WriteResultReq] = []
+        self.verify_reqs: list[VerifyResultReq] = []
 
     def write_task(self, req: WriteTaskReq) -> WriteTaskResp:
         self.task_reqs.append(req)
@@ -73,6 +97,18 @@ class _MockWriteFlow:
         if self._error is not None:
             raise self._error
         return WriteDetailResp(accepted=True)
+
+    def write_result(self, req: WriteResultReq) -> WriteResultResp:
+        self.result_reqs.append(req)
+        if self._error is not None:
+            raise self._error
+        return self._result_resp
+
+    def verify_result(self, req: VerifyResultReq) -> VerifyResultResp:
+        self.verify_reqs.append(req)
+        if self._error is not None:
+            raise self._error
+        return self._verify_resp
 
 
 def test_host_facade_maps_requests_responses_and_partial_success() -> None:
@@ -166,7 +202,7 @@ def test_host_facade_rejects_bypassed_invalid_requests_before_flow() -> None:
 
 
 def test_host_facade_translates_flow_errors_and_unimplemented_methods() -> None:
-    """验证写流程具名错误翻译与三个预留方法抛出 FacadeNotImplementedError。"""
+    """验证写流程具名错误翻译、结果/验证部分成功映射与 query 抛出 FacadeNotImplementedError。"""
     ref_facade = HostFacade(
         _MockWriteFlow(error=WriteTaskReferenceError(PARENT_UUID, field="parent_task_id"))
     )
@@ -178,28 +214,60 @@ def test_host_facade_translates_flow_errors_and_unimplemented_methods() -> None:
     persist_facade = HostFacade(_MockWriteFlow(error=WritePersistenceError("disk error")))
     with pytest.raises(FacadeWriteError):
         persist_facade.write_detail(FacadeWriteDetailReq(task_id=TASK_UUID, text="step"))
-
-    with pytest.raises(FacadeNotImplementedError) as wr_exc:
+    with pytest.raises(FacadeWriteError):
         persist_facade.write_result(
-            WriteResultReq(
+            FacadeWriteResultReq(
                 task_id=TASK_UUID,
                 estimated_result="success",
                 estimated_reason="ok",
             )
         )
-    assert wr_exc.value.operation == "write_result"
-    assert wr_exc.value.code == "FACADE_NOT_IMPLEMENTED"
-
-    with pytest.raises(FacadeNotImplementedError) as vr_exc:
+    with pytest.raises(FacadeWriteError):
         persist_facade.verify_result(
-            VerifyResultReq(
+            FacadeVerifyResultReq(
                 task_id=TASK_UUID,
                 verified_result="success",
                 verified_reason="ok",
                 verifier="user",
             )
         )
-    assert vr_exc.value.operation == "verify_result"
+
+    partial_facade = HostFacade(
+        _MockWriteFlow(
+            result_resp=WriteResultResp(
+                accepted=True,
+                usage=Usage(input_tokens=7, output_tokens=3),
+                error=WriteResultFailure(code="INDEX_UPDATE_FAILED", message="index bad"),
+            ),
+            verify_resp=VerifyResultResp(
+                accepted=True,
+                usage=Usage(input_tokens=5, output_tokens=2),
+                error=VerifyResultFailure(code="NOTE_WRITE_FAILED", message="note bad"),
+            ),
+        )
+    )
+    wr_resp = partial_facade.write_result(
+        FacadeWriteResultReq(
+            task_id=TASK_UUID,
+            estimated_result="success",
+            estimated_reason="ok",
+        )
+    )
+    assert wr_resp.accepted is True
+    assert wr_resp.error is not None
+    assert wr_resp.error.code == "INDEX_UPDATE_FAILED"
+
+    vr_resp = partial_facade.verify_result(
+        FacadeVerifyResultReq(
+            task_id=TASK_UUID,
+            verified_result="failure",
+            verified_reason="actually failed",
+            verifier="mechanical",
+        )
+    )
+    assert vr_resp.accepted is True
+    assert vr_resp.error is not None
+    assert vr_resp.error.code == "NOTE_WRITE_FAILED"
 
     with pytest.raises(FacadeNotImplementedError) as q_exc:
         persist_facade.query(QueryReq(context="what happened?"))

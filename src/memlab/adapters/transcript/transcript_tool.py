@@ -10,17 +10,23 @@ from memlab.adapters.transcript.errors import (
     TranscriptAppendError,
     TranscriptReferenceError,
     TranscriptSnapshotError,
+    TranscriptTaskReadError,
 )
 from memlab.adapters.transcript.schemas import (
     AppendDetailReq,
     AppendDetailResp,
+    AppendResultReq,
+    AppendResultResp,
     AppendTaskReq,
     AppendTaskResp,
+    ListTaskRecordsReq,
+    ListTaskRecordsResp,
     SnapshotReq,
     SnapshotResp,
 )
 from memlab.adapters.transcript.utils.conversion import (
     to_pending_detail_event,
+    to_pending_result_event,
     to_pending_task_event,
     to_view_record,
 )
@@ -110,6 +116,79 @@ class TranscriptTool:
         assert persisted.event_id is not None, "persisted detail must have event_id"
         resp = AppendDetailResp(event_id=persisted.event_id)
         assert isinstance(resp, AppendDetailResp), "append_detail must return AppendDetailResp"
+        return resp
+
+    def append_result(self, req: AppendResultReq) -> AppendResultResp:
+        """追加任务结果记录并返回 event_id、继承的 scope 与对应 ViewRecord。
+
+        承诺:
+            将 AppendResultReq 转为待写入 result 事件落盘，返回 AppendResultResp。
+        失败:
+            所属任务引用缺失或非法抛出 TranscriptReferenceError(field='task_id')；
+            存储或转换失败抛出 TranscriptAppendError。
+        前置:
+            req 为 AppendResultReq 实例。
+        """
+        assert isinstance(req, AppendResultReq), "req must be an AppendResultReq"
+        try:
+            pending = to_pending_result_event(req)
+            persisted = self._store.append(pending)
+            record = to_view_record(persisted)
+        except TranscriptTaskNotFoundError as exc:
+            raise TranscriptReferenceError(exc.task_id, field="task_id") from exc
+        except TranscriptStoreError as exc:
+            raise TranscriptAppendError(
+                "Failed to append result event to transcript store"
+            ) from exc
+        except (ValidationError, ValueError) as exc:
+            logger.warning(
+                "transcript_adapter_append_result_failed error_type=%s",
+                type(exc).__name__,
+            )
+            raise TranscriptAppendError("Failed to convert result event for transcript") from exc
+
+        assert persisted.event_id is not None, "persisted result must have event_id"
+        assert persisted.scope is not None, "persisted result must have scope"
+        resp = AppendResultResp(
+            event_id=persisted.event_id,
+            scope=persisted.scope,
+            record=record,
+        )
+        assert isinstance(resp, AppendResultResp), "append_result must return AppendResultResp"
+        return resp
+
+    def list_task_records(self, req: ListTaskRecordsReq) -> ListTaskRecordsResp:
+        """读取指定任务截至 through_seq 的有序轨迹记录。
+
+        承诺:
+            返回所属任务（含 task/detail/result）中 seq <= through_seq 的有序 ViewRecord 元组。
+        失败:
+            任务不存在、底层读取失败或记录转换失败抛出 TranscriptTaskReadError。
+        前置:
+            req 为 ListTaskRecordsReq 实例。
+        """
+        assert isinstance(req, ListTaskRecordsReq), "req must be a ListTaskRecordsReq"
+        try:
+            events = self._store.list_by_task(req.task_id)
+            filtered = [
+                to_view_record(item)
+                for item in events
+                if item.seq is not None and item.seq <= req.through_seq
+            ]
+        except TranscriptStoreError as exc:
+            raise TranscriptTaskReadError("Failed to read task records from transcript") from exc
+        except (ValidationError, ValueError) as exc:
+            logger.warning(
+                "transcript_adapter_list_task_failed error_type=%s",
+                type(exc).__name__,
+            )
+            raise TranscriptTaskReadError("Failed to convert task records from transcript") from exc
+
+        ordered = tuple(sorted(filtered, key=lambda item: item.seq))
+        resp = ListTaskRecordsResp(records=ordered)
+        assert isinstance(resp, ListTaskRecordsResp), (
+            "list_task_records must return ListTaskRecordsResp"
+        )
         return resp
 
     def snapshot(self, req: SnapshotReq) -> SnapshotResp:

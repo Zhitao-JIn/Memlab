@@ -3,12 +3,28 @@
 from __future__ import annotations
 
 from memlab.adapters.host import (
+    VerifyResultReq,
+    VerifyResultResp,
     WriteDetailReq,
     WriteDetailResp,
     WriteFlowError,
     WriteFlowProtocol,
+    WriteResultReq,
+    WriteResultResp,
     WriteTaskReq,
     WriteTaskResp,
+)
+from memlab.adapters.index_update import (
+    IndexUpdateError,
+    IndexUpdateProtocol,
+    UpdateIndexReq,
+    UpdateIndexResp,
+)
+from memlab.adapters.note_write import (
+    NoteWriteError,
+    NoteWriteProtocol,
+    WriteNoteReq,
+    WriteNoteResp,
 )
 from memlab.adapters.state_update import (
     StateUpdateError,
@@ -19,8 +35,12 @@ from memlab.adapters.state_update import (
 from memlab.adapters.transcript import (
     AppendDetailReq,
     AppendDetailResp,
+    AppendResultReq,
+    AppendResultResp,
     AppendTaskReq,
     AppendTaskResp,
+    ListTaskRecordsReq,
+    ListTaskRecordsResp,
     SnapshotReq,
     SnapshotResp,
     TranscriptAdapterError,
@@ -131,6 +151,100 @@ class ObservedWriteFlow:
                 include_call_usage=True,
             )
             assert isinstance(resp, WriteDetailResp), "write_detail must return WriteDetailResp"
+            return resp
+
+    def write_result(self, req: WriteResultReq) -> WriteResultResp:
+        """建立独立调用上下文并记录 write_result 入口信封往返。
+
+        承诺:
+            记录 WriteResultReq request 与 WriteResultResp response 或具名错误，并附带本次总用量。
+        失败:
+            被包装流程抛出 WriteFlowError 时记录 error 阶段记录并原样向上抛出。
+        前置:
+            req 为 WriteResultReq 实例。
+        """
+        assert isinstance(req, WriteResultReq), "req must be a WriteResultReq"
+        step_id = self._observer.new_step_id()
+        with self._observer.call_scope():
+            self._observer.record_event(
+                step_id=step_id,
+                phase="request",
+                envelope_name="WriteResultReq",
+                summary=summarize_envelope(req),
+            )
+            try:
+                resp = self._inner.write_result(req)
+            except WriteFlowError as exc:
+                self._observer.record_event(
+                    step_id=step_id,
+                    phase="error",
+                    envelope_name="WriteResultReq",
+                    summary=ObservationSummary(
+                        operation="write_result",
+                        task_id=req.task_id,
+                        ok=False,
+                    ),
+                    include_call_usage=True,
+                    error_type=type(exc).__name__,
+                    error_code=exc.code,
+                )
+                raise
+            self._observer.record_event(
+                step_id=step_id,
+                phase="response",
+                envelope_name="WriteResultResp",
+                summary=summarize_envelope(resp),
+                include_call_usage=True,
+                error_code=resp.error.code if resp.error is not None else None,
+            )
+            assert isinstance(resp, WriteResultResp), "write_result must return WriteResultResp"
+            return resp
+
+    def verify_result(self, req: VerifyResultReq) -> VerifyResultResp:
+        """建立独立调用上下文并记录 verify_result 入口信封往返。
+
+        承诺:
+            记录 VerifyResultReq request 与 VerifyResultResp response 或具名错误，并附带本次总用量。
+        失败:
+            被包装流程抛出 WriteFlowError 时记录 error 阶段记录并原样向上抛出。
+        前置:
+            req 为 VerifyResultReq 实例。
+        """
+        assert isinstance(req, VerifyResultReq), "req must be a VerifyResultReq"
+        step_id = self._observer.new_step_id()
+        with self._observer.call_scope():
+            self._observer.record_event(
+                step_id=step_id,
+                phase="request",
+                envelope_name="VerifyResultReq",
+                summary=summarize_envelope(req),
+            )
+            try:
+                resp = self._inner.verify_result(req)
+            except WriteFlowError as exc:
+                self._observer.record_event(
+                    step_id=step_id,
+                    phase="error",
+                    envelope_name="VerifyResultReq",
+                    summary=ObservationSummary(
+                        operation="verify_result",
+                        task_id=req.task_id,
+                        ok=False,
+                    ),
+                    include_call_usage=True,
+                    error_type=type(exc).__name__,
+                    error_code=exc.code,
+                )
+                raise
+            self._observer.record_event(
+                step_id=step_id,
+                phase="response",
+                envelope_name="VerifyResultResp",
+                summary=summarize_envelope(resp),
+                include_call_usage=True,
+                error_code=resp.error.code if resp.error is not None else None,
+            )
+            assert isinstance(resp, VerifyResultResp), "verify_result must return VerifyResultResp"
             return resp
 
 
@@ -269,6 +383,94 @@ class ObservedTranscriptTool:
         assert isinstance(resp, SnapshotResp), "snapshot must return SnapshotResp"
         return resp
 
+    def append_result(self, req: AppendResultReq) -> AppendResultResp:
+        """记录 append_result 信封往返。
+
+        承诺:
+            转发 AppendResultReq 并记录请求与响应或 TranscriptAdapterError。
+        失败:
+            被包装适配器抛出 TranscriptAdapterError 时记录错误并原样向上抛出。
+        前置:
+            req 为 AppendResultReq 实例。
+        """
+        assert isinstance(req, AppendResultReq), "req must be an AppendResultReq"
+        step_id = self._observer.new_step_id()
+        self._observer.record_event(
+            step_id=step_id,
+            phase="request",
+            envelope_name="AppendResultReq",
+            summary=summarize_envelope(req),
+        )
+        try:
+            resp = self._inner.append_result(req)
+        except TranscriptAdapterError as exc:
+            self._observer.record_event(
+                step_id=step_id,
+                phase="error",
+                envelope_name="AppendResultReq",
+                summary=ObservationSummary(
+                    operation="append_result",
+                    task_id=req.task_id,
+                    ok=False,
+                ),
+                error_type=type(exc).__name__,
+                error_code=exc.code,
+            )
+            raise
+        self._observer.record_event(
+            step_id=step_id,
+            phase="response",
+            envelope_name="AppendResultResp",
+            summary=summarize_envelope(resp),
+        )
+        assert isinstance(resp, AppendResultResp), "append_result must return AppendResultResp"
+        return resp
+
+    def list_task_records(self, req: ListTaskRecordsReq) -> ListTaskRecordsResp:
+        """记录 list_task_records 信封往返。
+
+        承诺:
+            转发 ListTaskRecordsReq 并记录请求与响应或 TranscriptAdapterError。
+        失败:
+            被包装适配器抛出 TranscriptAdapterError 时记录错误并原样向上抛出。
+        前置:
+            req 为 ListTaskRecordsReq 实例。
+        """
+        assert isinstance(req, ListTaskRecordsReq), "req must be a ListTaskRecordsReq"
+        step_id = self._observer.new_step_id()
+        self._observer.record_event(
+            step_id=step_id,
+            phase="request",
+            envelope_name="ListTaskRecordsReq",
+            summary=summarize_envelope(req),
+        )
+        try:
+            resp = self._inner.list_task_records(req)
+        except TranscriptAdapterError as exc:
+            self._observer.record_event(
+                step_id=step_id,
+                phase="error",
+                envelope_name="ListTaskRecordsReq",
+                summary=ObservationSummary(
+                    operation="list_task_records",
+                    task_id=req.task_id,
+                    ok=False,
+                ),
+                error_type=type(exc).__name__,
+                error_code=exc.code,
+            )
+            raise
+        self._observer.record_event(
+            step_id=step_id,
+            phase="response",
+            envelope_name="ListTaskRecordsResp",
+            summary=summarize_envelope(resp),
+        )
+        assert isinstance(resp, ListTaskRecordsResp), (
+            "list_task_records must return ListTaskRecordsResp"
+        )
+        return resp
+
 
 class ObservedStateUpdateTool:
     """记录 StateUpdateProtocol 信封往返、累计模型用量并触发软阈值告警的包装器。"""
@@ -333,4 +535,139 @@ class ObservedStateUpdateTool:
             count_usage=True,
         )
         assert isinstance(resp, UpdateStateResp), "update_state must return UpdateStateResp"
+        return resp
+
+
+class ObservedNoteWriteTool:
+    """记录 NoteWriteProtocol 信封往返、累计模型用量并触发软阈值告警的包装器。"""
+
+    def __init__(self, inner: NoteWriteProtocol, observer: EnvelopeObserver) -> None:
+        """初始化 note_write 出站观测包装器。
+
+        承诺:
+            包装 NoteWriteProtocol，在终态计入模型用量并检查软阈值预算。
+        失败:
+            入参为空或类型不匹配时触发 AssertionError。
+        前置:
+            inner 实现 NoteWriteProtocol，observer 为 EnvelopeObserver 实例。
+        """
+        assert inner is not None, "inner must not be None"
+        assert isinstance(observer, EnvelopeObserver), "observer must be an EnvelopeObserver"
+        self._inner = inner
+        self._observer = observer
+
+    def write_note(self, req: WriteNoteReq) -> WriteNoteResp:
+        """记录 write_note 信封往返并在终态计入模型用量。
+
+        承诺:
+            转发 WriteNoteReq，在成功或 NoteWriteError 终态计入模型用量一次并检测预算。
+        失败:
+            被包装适配器抛出 NoteWriteError 时记录 error 阶段与用量后原样向上抛出。
+        前置:
+            req 为 WriteNoteReq 实例。
+        """
+        assert isinstance(req, WriteNoteReq), "req must be a WriteNoteReq"
+        step_id = self._observer.new_step_id()
+        self._observer.record_event(
+            step_id=step_id,
+            phase="request",
+            envelope_name="WriteNoteReq",
+            summary=summarize_envelope(req),
+        )
+        try:
+            resp = self._inner.write_note(req)
+        except NoteWriteError as exc:
+            self._observer.record_event(
+                step_id=step_id,
+                phase="error",
+                envelope_name="WriteNoteReq",
+                summary=ObservationSummary(
+                    operation="write_note",
+                    task_id=str(req.task_id),
+                    result_seq=req.result_seq,
+                    result_source=req.result_source,
+                    ok=False,
+                ),
+                usage=exc.usage,
+                count_usage=True,
+                error_type=type(exc).__name__,
+                error_code=exc.code,
+            )
+            raise
+        self._observer.record_event(
+            step_id=step_id,
+            phase="response",
+            envelope_name="WriteNoteResp",
+            summary=summarize_envelope(resp),
+            usage=resp.usage,
+            count_usage=True,
+        )
+        assert isinstance(resp, WriteNoteResp), "write_note must return WriteNoteResp"
+        return resp
+
+
+class ObservedIndexUpdateTool:
+    """记录 IndexUpdateProtocol 信封往返、累计模型用量并触发软阈值告警的包装器。"""
+
+    def __init__(self, inner: IndexUpdateProtocol, observer: EnvelopeObserver) -> None:
+        """初始化 index_update 出站观测包装器。
+
+        承诺:
+            包装 IndexUpdateProtocol，在终态计入模型用量并检查软阈值预算。
+        失败:
+            入参为空或类型不匹配时触发 AssertionError。
+        前置:
+            inner 实现 IndexUpdateProtocol，observer 为 EnvelopeObserver 实例。
+        """
+        assert inner is not None, "inner must not be None"
+        assert isinstance(observer, EnvelopeObserver), "observer must be an EnvelopeObserver"
+        self._inner = inner
+        self._observer = observer
+
+    def update_index(self, req: UpdateIndexReq) -> UpdateIndexResp:
+        """记录 update_index 信封往返并在终态计入模型用量。
+
+        承诺:
+            转发 UpdateIndexReq，在成功或 IndexUpdateError 终态计入模型用量一次并检测预算。
+        失败:
+            被包装适配器抛出 IndexUpdateError 时记录 error 阶段与用量后原样向上抛出。
+        前置:
+            req 为 UpdateIndexReq 实例。
+        """
+        assert isinstance(req, UpdateIndexReq), "req must be an UpdateIndexReq"
+        step_id = self._observer.new_step_id()
+        self._observer.record_event(
+            step_id=step_id,
+            phase="request",
+            envelope_name="UpdateIndexReq",
+            summary=summarize_envelope(req),
+        )
+        try:
+            resp = self._inner.update_index(req)
+        except IndexUpdateError as exc:
+            self._observer.record_event(
+                step_id=step_id,
+                phase="error",
+                envelope_name="UpdateIndexReq",
+                summary=ObservationSummary(
+                    operation="update_index",
+                    task_id=str(req.task_id),
+                    result_seq=req.result_seq,
+                    ok=False,
+                ),
+                usage=exc.usage,
+                count_usage=True,
+                error_type=type(exc).__name__,
+                error_code=exc.code,
+            )
+            raise
+        self._observer.record_event(
+            step_id=step_id,
+            phase="response",
+            envelope_name="UpdateIndexResp",
+            summary=summarize_envelope(resp),
+            usage=resp.usage,
+            count_usage=True,
+        )
+        assert isinstance(resp, UpdateIndexResp), "update_index must return UpdateIndexResp"
         return resp

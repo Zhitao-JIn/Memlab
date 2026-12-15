@@ -1,0 +1,24 @@
+@startuml note-write-dataflow
+' 对象清单
+'   Orchestrator: 编排层; 范围: 传入 WriteNoteReq 并接收 WriteNoteResp 或 NoteWriteError
+'   NoteWriteTool: 出站适配器; 范围: 构造单文件受限 ScopedMemoryTool、调用 runner 并校验笔记格式
+'   MemoryTool: 记忆工具; 范围: 仅读 STATE/NEW_TRACE/NOTES，仅写 /memories/notes/<task_id>.md
+'   Runner: 模型运行器; 范围: LlmRunnerProtocol
+title adapters/note_write 数据流
+skinparam defaultFontName "Microsoft YaHei"
+skinparam shadowing false
+
+participant Orchestrator
+participant NoteWriteTool
+participant MemoryTool
+participant Runner
+
+Orchestrator -> NoteWriteTool : WriteNoteReq(task_id, result_seq, result_source, system_prompt, new_trace)
+NoteWriteTool -> MemoryTool : ScopedMemoryTool(read={STATE,NEW_TRACE,NOTES}, write={NOTES}, allowed_write_path=/memories/notes/<task_id>.md)
+MemoryTool --> NoteWriteTool : 工具实例 或 MemoryToolError -> NoteToolError(ZERO_USAGE)
+NoteWriteTool -> Runner : system_prompt, user_message(task_id, result_seq, result_source), memory_tool
+Runner --> NoteWriteTool : RunnerOutput(usage) 或 RunnerError(usage) -> NoteRunnerError(usage)
+NoteWriteTool -> MemoryTool : has_written + view(/memories/notes/<task_id>.md)
+MemoryTool --> NoteWriteTool : 写入状态与笔记行内容 (首行/序号/来源/空行/正文)
+NoteWriteTool --> Orchestrator : WriteNoteResp(usage) 或 NoteOutputError(usage)
+@enduml

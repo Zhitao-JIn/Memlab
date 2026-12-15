@@ -40,6 +40,9 @@ class ObservationSummary(BaseModel):
     transcript_count: int | None = Field(default=None, ge=0)
     state_failed: bool | None = None
     accepted: bool | None = None
+    result_seq: int | None = Field(default=None, ge=0)
+    result_source: str | None = None
+    has_error: bool | None = None
     envelope_type: str | None = None
 
 

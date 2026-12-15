@@ -10,11 +10,14 @@ import pytest
 
 from memlab.adapters.transcript import (
     AppendDetailReq,
+    AppendResultReq,
     AppendTaskReq,
+    ListTaskRecordsReq,
     SnapshotReq,
     TranscriptProtocol,
     TranscriptReferenceError,
     TranscriptSnapshotError,
+    TranscriptTaskReadError,
 )
 from memlab.adapters.transcript.mock import MockTranscriptTool
 from memlab.adapters.transcript.transcript_tool import TranscriptTool
@@ -91,3 +94,49 @@ def test_real_transcript_tool_translates_corrupted_snapshot_error(tmp_path: Path
 
     with pytest.raises(TranscriptSnapshotError):
         adapter.snapshot(SnapshotReq())
+
+
+def test_transcript_adapter_contract_append_result_and_list_task_records(
+    make_transcript_adapter: Callable[[], TranscriptProtocol],
+) -> None:
+    """验证真实适配器与 mock 共用的结果追加、任务轨迹裁剪读取与错误契约。"""
+    adapter = make_transcript_adapter()
+    task = adapter.append_task(AppendTaskReq(text="goal", scope="s/1"))
+    adapter.append_detail(AppendDetailReq(task_id=task.task_id, text="step 1"))
+    est = adapter.append_result(
+        AppendResultReq(
+            task_id=task.task_id,
+            estimated_result="success",
+            estimated_reason="looks good",
+        )
+    )
+    assert est.scope == "s/1"
+    assert est.record.seq == 2
+
+    adapter.append_detail(AppendDetailReq(task_id=task.task_id, text="late detail"))
+    ver = adapter.append_result(
+        AppendResultReq(
+            task_id=task.task_id,
+            verified_result="failure",
+            verified_reason="actually failed",
+            verifier="mechanical",
+        )
+    )
+    assert ver.scope == "s/1"
+    assert ver.record.seq == 4
+
+    bounded = adapter.list_task_records(ListTaskRecordsReq(task_id=task.task_id, through_seq=2))
+    assert [item.seq for item in bounded.records] == [0, 1, 2]
+
+    with pytest.raises(TranscriptReferenceError) as ref_exc:
+        adapter.append_result(
+            AppendResultReq(
+                task_id=MISSING_UUID,
+                estimated_result="unknown",
+                estimated_reason="missing",
+            )
+        )
+    assert ref_exc.value.field == "task_id"
+
+    with pytest.raises(TranscriptTaskReadError):
+        adapter.list_task_records(ListTaskRecordsReq(task_id=MISSING_UUID, through_seq=0))

@@ -1,11 +1,13 @@
 @startuml write-flow
 ' 对象清单
-'   HostAdapter: 入口适配层; 范围: 调用 WriteFlowProtocol
+'   HostAdapter: 入口适配层; 范围: 调用 WriteFlowProtocol 并接收内部 Resp 或 WriteFlowError
 '   ObservedWriteFlow: 编排观测包装; 范围: 建立独立 call_id 与 call_usage 上下文，写入口观测记录
-'   WriteFlow: 编排层主流程; 范围: 写任务串行锁、调用顺序、提示词加载与短路分支
+'   WriteFlow: 编排层主流程; 范围: 共享写锁、调用顺序、提示词加载、用量累计与短路分支
 '   TranscriptPort: 出站接口; 范围: ObservedTranscriptTool -> TranscriptProtocol
-'   StateUpdatePort: 出站接口; 范围: ObservedStateUpdateTool -> StateUpdateProtocol（含终态用量累计与软预算检查）
-title 编排层写任务与写细节流程
+'   NoteWritePort: 出站接口; 范围: ObservedNoteWriteTool -> NoteWriteProtocol
+'   IndexUpdatePort: 出站接口; 范围: ObservedIndexUpdateTool -> IndexUpdateProtocol
+'   StateUpdatePort: 出站接口; 范围: ObservedStateUpdateTool -> StateUpdateProtocol
+title 编排层写流程（write_task / write_detail / write_result / verify_result）
 skinparam defaultFontName "Microsoft YaHei"
 skinparam shadowing false
 
@@ -13,85 +15,130 @@ skinparam shadowing false
 |ObservedWriteFlow|
 |WriteFlow|
 |TranscriptPort|
+|NoteWritePort|
+|IndexUpdatePort|
 |StateUpdatePort|
 
 |HostAdapter|
 start
-if (操作类型?) then (write_task)
+if (操作类型?) then (write_task / write_detail)
   |ObservedWriteFlow|
-  :建立独立 call_scope;
-  :记录 WriteTaskReq request;
+  :记录 Req 并委派 WriteFlow;
   |WriteFlow|
-  :获取实例级 task_lock;
+  :write_task 加锁 append_task -> snapshot -> update_state;
+  :write_detail 直接 append_detail;
+  |ObservedWriteFlow|
+  :记录 Resp 或 Error 并返回;
+  |HostAdapter|
+  stop
+else (write_result / verify_result)
+  |ObservedWriteFlow|
+  :建立独立 call_scope 并记录 Req;
+  |WriteFlow|
+  :获取共享 task_lock;
   |TranscriptPort|
-  :append_task(AppendTaskReq);
+  :append_result(AppendResultReq);
   if (追加成功?) then (否)
     |WriteFlow|
-    :翻译为 WriteTaskReferenceError 或 WritePersistenceError;
+    :抛出 WriteTaskReferenceError 或 WritePersistenceError;
     |ObservedWriteFlow|
-    :记录 WriteTaskReq error;
+    :记录 error 与 call_usage;
     |HostAdapter|
     :捕获 WriteFlowError;
     stop
   endif
   |TranscriptPort|
-  :snapshot(SnapshotReq);
-  if (快照成功?) then (否)
+  :list_task_records(task_id, through_seq=result_seq);
+  if (任务轨迹读取成功?) then (否)
     |WriteFlow|
-    :短路返回 WriteTaskResp(task_id, ZERO_USAGE, state_error);
+    :短路返回 accepted=True, ZERO_USAGE, NOTE_WRITE_FAILED;
     |ObservedWriteFlow|
-    :记录 WriteTaskResp response;
+    :记录 Resp 与 call_usage;
     |HostAdapter|
     :接收部分成功响应;
     stop
   endif
   |WriteFlow|
-  :调用 prompt_loader() 读取更新状态提示词;
+  :加载 write_note.txt 提示词;
   if (提示词加载成功?) then (否)
-    :短路返回 WriteTaskResp(task_id, ZERO_USAGE, PROMPT_LOAD_ERROR);
+    :短路返回 accepted=True, ZERO_USAGE, NOTE_WRITE_FAILED;
     |ObservedWriteFlow|
-    :记录 WriteTaskResp response;
+    :记录 Resp 与 call_usage;
     |HostAdapter|
     :接收部分成功响应;
     stop
   endif
-  |StateUpdatePort|
-  :update_state(UpdateStateReq);
-  if (状态更新成功?) then (是)
-    :在终态累计 Usage 并检查软预算(超限只告警);
+  |NoteWritePort|
+  :write_note(WriteNoteReq);
+  if (记笔记成功?) then (否)
     |WriteFlow|
-    :返回 WriteTaskResp(task_id, usage, state_error=None);
-  else (否)
-    :在终态累计错误 Usage 并检查软预算(超限只告警);
+    :累计已耗用量并短路返回 NOTE_WRITE_FAILED;
+    |ObservedWriteFlow|
+    :记录 Resp 与 call_usage;
+    |HostAdapter|
+    :接收部分成功响应;
+    stop
+  endif
+  |WriteFlow|
+  :加载 update_index.txt 提示词;
+  if (提示词加载成功?) then (否)
+    :短路返回已累计用量与 INDEX_UPDATE_FAILED;
+    |ObservedWriteFlow|
+    :记录 Resp 与 call_usage;
+    |HostAdapter|
+    :接收部分成功响应;
+    stop
+  endif
+  |IndexUpdatePort|
+  :update_index(UpdateIndexReq);
+  if (更新索引成功?) then (否)
     |WriteFlow|
-    :返回 WriteTaskResp(task_id, exc.usage, state_error);
+    :累计已耗用量并短路返回 INDEX_UPDATE_FAILED;
+    |ObservedWriteFlow|
+    :记录 Resp 与 call_usage;
+    |HostAdapter|
+    :接收部分成功响应;
+    stop
+  endif
+  |WriteFlow|
+  if (操作为 write_result?) then (是)
+    |TranscriptPort|
+    :snapshot(SnapshotReq);
+    if (快照读取成功?) then (否)
+      |WriteFlow|
+      :返回已累计用量与 STATE_UPDATE_FAILED;
+      |ObservedWriteFlow|
+      :记录 Resp 与 call_usage;
+      |HostAdapter|
+      :接收部分成功响应;
+      stop
+    endif
+    |WriteFlow|
+    :加载 update_state.txt 提示词;
+    if (提示词加载成功?) then (否)
+      :返回已累计用量与 STATE_UPDATE_FAILED;
+      |ObservedWriteFlow|
+      :记录 Resp 与 call_usage;
+      |HostAdapter|
+      :接收部分成功响应;
+      stop
+    endif
+    |StateUpdatePort|
+    :update_state(UpdateStateReq, require_write=True, result_seq);
+    if (状态更新成功?) then (否)
+      |WriteFlow|
+      :累计已耗用量并返回 STATE_UPDATE_FAILED;
+      |ObservedWriteFlow|
+      :记录 Resp 与 call_usage;
+      |HostAdapter|
+      :接收部分成功响应;
+      stop
+    endif
   endif
   |ObservedWriteFlow|
-  :记录 WriteTaskResp response;
+  :记录 Resp(error=None) 与 call_usage;
   |HostAdapter|
-  :接收 WriteTaskResp;
-  stop
-else (write_detail)
-  |ObservedWriteFlow|
-  :建立独立 call_scope;
-  :记录 WriteDetailReq request;
-  |TranscriptPort|
-  :append_detail(AppendDetailReq);
-  if (追加成功?) then (是)
-    |WriteFlow|
-    :返回 WriteDetailResp(accepted=True);
-    |ObservedWriteFlow|
-    :记录 WriteDetailResp response;
-    |HostAdapter|
-    :接收 WriteDetailResp;
-  else (否)
-    |WriteFlow|
-    :翻译为 WriteTaskReferenceError 或 WritePersistenceError;
-    |ObservedWriteFlow|
-    :记录 WriteDetailReq error;
-    |HostAdapter|
-    :捕获 WriteFlowError;
-  endif
+  :返回成功响应;
   stop
 endif
 @enduml

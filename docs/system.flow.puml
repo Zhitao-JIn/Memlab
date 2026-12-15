@@ -1,12 +1,12 @@
 @startuml system-flow
 ' 对象清单
 '   Host: 系统级; 范围: 宿主或验证方，调用 build_memory 与 MemoryFacadeProtocol
-'   Assembly: 装配级; 范围: build_memory 唯一装配函数（config/runtime/settings.json 与 prompts）
-'   HostAdapter: 入口适配层; 范围: HostFacade（校验与错误/信封映射，预留方法抛 FacadeNotImplementedError）
+'   Assembly: 装配级; 范围: build_memory 唯一装配函数（共享根锁、配置与三份提示词加载器）
+'   HostAdapter: 入口适配层; 范围: HostFacade（校验与错误/信封映射，仅 query 抛 FacadeNotImplementedError）
 '   Orchestrator: 编排层; 范围: ObservedWriteFlow + WriteFlow + ObservationLedger
-'   OutboundAdapters: 出站适配层; 范围: ObservedTranscriptTool / TranscriptTool 与 ObservedStateUpdateTool / StateUpdateTool
-'   BusinessStorageAndRunner: 业务模块; 范围: JsonlTranscriptStore、ScopedMemoryTool、LlmRunnerProtocol
-title memlab 系统入口主流程（MEM-24）
+'   OutboundAdapters: 出站适配层; 范围: TranscriptTool、NoteWriteTool、IndexUpdateTool、StateUpdateTool
+'   BusinessStorageAndRunner: 业务模块; 范围: JsonlTranscriptStore、ScopedMemoryTool/IndexScopedMemoryTool、LlmRunnerProtocol
+title memlab 系统入口主流程（MEM-25）
 skinparam defaultFontName "Microsoft YaHei"
 skinparam shadowing false
 
@@ -27,76 +27,78 @@ if (参数合法且配置/目录初始化成功?) then (否)
   :捕获装配异常;
   stop
 else (是)
-  :装配适配层/编排层/账本与串行锁;
+  :装配适配层/编排层/账本与同规范化根共享写锁;
   :返回 MemoryFacadeProtocol;
 endif
 
 |Host|
-if (调用接口?) then (write_task)
+if (调用接口?) then (write_task / write_detail)
+  |HostAdapter|
+  :校验边界并经 WriteFlow 处理写任务或写细节;
+  stop
+elseif (write_result / verify_result)
   |HostAdapter|
   if (边界校验通过?) then (否)
     :抛出 FacadeInvalidFieldError;
     stop
   endif
   |Orchestrator|
-  :加实例锁并建立独立观测上下文;
+  :获取共享写锁并建立独立观测上下文;
   |OutboundAdapters|
-  :append_task;
+  :append_result;
   |BusinessStorageAndRunner|
-  if (父任务有效且追加落盘成功?) then (否)
+  if (任务有效且结果落盘成功?) then (否)
     |HostAdapter|
     :抛出 FacadeTaskNotFoundError 或 FacadeWriteError;
     stop
   endif
-  |Orchestrator|
   |OutboundAdapters|
-  :snapshot;
+  :list_task_records(through_seq=result_seq);
   |BusinessStorageAndRunner|
-  if (快照读取成功?) then (否)
+  if (任务轨迹读取成功?) then (否)
     |Orchestrator|
-    :短路返回 task_id + 零用量 + STATE_UPDATE_FAILED;
-    stop
-  endif
-  |Orchestrator|
-  :调用 prompt_loader() 读取更新状态提示词;
-  if (提示词加载成功?) then (否)
-    :短路返回 task_id + 零用量 + STATE_UPDATE_FAILED;
+    :短路返回 accepted=True + 零用量 + NOTE_WRITE_FAILED;
     stop
   endif
   |OutboundAdapters|
-  :update_state (STATE 读写, NEW_TRACE/TRANSCRIPT 只读);
-  |BusinessStorageAndRunner|
-  :执行一次 runner 并校验 /memories/state.md;
-  if (状态更新成功?) then (是)
-    |HostAdapter|
-    :返回 WriteTaskResp(task_id, usage, error=None);
-  else (否)
-    |HostAdapter|
-    :返回 WriteTaskResp(task_id, usage, error=STATE_UPDATE_FAILED);
+  :write_note(notes/<task_id>.md);
+  if (记笔记成功?) then (否)
+    |Orchestrator|
+    :短路返回 accepted=True + 累计用量 + NOTE_WRITE_FAILED;
+    stop
   endif
-  stop
-elseif (write_detail)
-  |HostAdapter|
-  if (边界校验通过?) then (否)
-    :抛出 FacadeInvalidFieldError;
+  |OutboundAdapters|
+  :update_index(index.md);
+  if (更新索引成功?) then (否)
+    |Orchestrator|
+    :短路返回 accepted=True + 累计用量 + INDEX_UPDATE_FAILED;
     stop
   endif
   |Orchestrator|
-  :建立独立观测上下文;
-  |OutboundAdapters|
-  :append_detail;
-  |BusinessStorageAndRunner|
-  if (所属任务有效且追加成功?) then (是)
-    |HostAdapter|
-    :返回 WriteDetailResp(accepted=True);
-  else (否)
-    |HostAdapter|
-    :抛出 FacadeTaskNotFoundError 或 FacadeWriteError;
+  if (是否为 write_result?) then (是)
+    |OutboundAdapters|
+    :snapshot(SnapshotReq);
+    |BusinessStorageAndRunner|
+    if (快照读取成功?) then (否)
+      |Orchestrator|
+      :返回 accepted=True + 累计用量 + STATE_UPDATE_FAILED;
+      stop
+    endif
+    |OutboundAdapters|
+    :update_state(UpdateStateReq, require_write=True, result_seq);
+    |BusinessStorageAndRunner|
+    if (状态更新成功?) then (否)
+      |Orchestrator|
+      :返回 accepted=True + 累计用量 + STATE_UPDATE_FAILED;
+      stop
+    endif
   endif
-  stop
-else (write_result / verify_result / query)
   |HostAdapter|
-  :立即抛出 FacadeNotImplementedError;
+  :返回 accepted=True + 累计用量 + error=None;
+  stop
+else (query)
+  |HostAdapter|
+  :抛出 FacadeNotImplementedError(operation='query');
   stop
 endif
 @enduml

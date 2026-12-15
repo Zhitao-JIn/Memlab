@@ -37,6 +37,16 @@ class UpdateStateReq(BaseModel):
     system_prompt: str = Field(min_length=1)
     new_trace: tuple[ViewRecord, ...] = ()
     transcript: tuple[ViewRecord, ...] = ()
+    require_write: bool = False
+    result_seq: int | None = Field(default=None, ge=0, le=2**63 - 1)
+
+    @field_validator("result_seq", mode="before")
+    @classmethod
+    def _reject_bool_result_seq(cls, value: object) -> object:
+        """拒绝将布尔值隐式转换为结果序号。"""
+        if isinstance(value, bool):
+            raise ValueError("result_seq must be a non-negative integer, not bool")
+        return value
 
 
 class UpdateStateResp(BaseModel):
