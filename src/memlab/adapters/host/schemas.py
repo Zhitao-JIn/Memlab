@@ -75,3 +75,78 @@ class WriteDetailResp(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     accepted: Literal[True] = True
+
+
+ResultValue = Literal["success", "failure", "unknown"]
+Verifier = Literal["dreaming", "user", "mechanical"]
+WriteResultFailureCode = Literal[
+    "NOTE_WRITE_FAILED",
+    "INDEX_UPDATE_FAILED",
+    "STATE_UPDATE_FAILED",
+]
+VerifyResultFailureCode = Literal["NOTE_WRITE_FAILED", "INDEX_UPDATE_FAILED"]
+
+
+class WriteResultFailure(BaseModel):
+    """写结果后续步骤失败时返回的内部具名失败模型。"""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    code: WriteResultFailureCode
+    message: str = Field(min_length=1)
+
+
+class VerifyResultFailure(BaseModel):
+    """补验证后续步骤失败时返回的内部具名失败模型。"""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    code: VerifyResultFailureCode
+    message: str = Field(min_length=1)
+
+
+class WriteResultReq(BaseModel):
+    """传入编排层的写结果（宿主估计）请求信封。"""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    task_id: CanonicalUuidStr
+    estimated_result: ResultValue
+    estimated_reason: str = Field(min_length=1)
+    occurred_at: datetime | None = None
+    metadata: tuple[MetadataPair, ...] = ()
+    payload_json: str = ""
+
+
+class WriteResultResp(BaseModel):
+    """编排层返回的写结果响应信封。"""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    accepted: Literal[True] = True
+    usage: Usage
+    error: WriteResultFailure | None = None
+
+
+class VerifyResultReq(BaseModel):
+    """传入编排层的补验证结果请求信封。"""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    task_id: CanonicalUuidStr
+    verified_result: ResultValue
+    verified_reason: str = Field(min_length=1)
+    verifier: Verifier
+    occurred_at: datetime | None = None
+    metadata: tuple[MetadataPair, ...] = ()
+    payload_json: str = ""
+
+
+class VerifyResultResp(BaseModel):
+    """编排层返回的补验证响应信封。"""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    accepted: Literal[True] = True
+    usage: Usage
+    error: VerifyResultFailure | None = None

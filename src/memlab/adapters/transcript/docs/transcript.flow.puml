@@ -1,9 +1,9 @@
-@startuml transcript-adapter-flow
+@startuml transcript-flow
 ' 对象清单
 '   Orchestrator: 编排层; 范围: 调用 TranscriptProtocol
-'   TranscriptTool: 出站适配器; 范围: 信封转换、视图组装与异常翻译
-'   TranscriptStore: 业务存储; 范围: TranscriptSnapshotStoreProtocol（append / snapshot）
-title adapters/transcript 出站适配流程
+'   TranscriptTool: 出站适配器; 范围: 信封转换、seq 上界裁剪与错误翻译
+'   TranscriptStore: 存储模块; 范围: TranscriptSnapshotStoreProtocol (append / list_by_task / snapshot)
+title adapters/transcript 适配流程
 skinparam defaultFontName "Microsoft YaHei"
 skinparam shadowing false
 
@@ -13,49 +13,42 @@ skinparam shadowing false
 
 |Orchestrator|
 start
-if (操作类型?) then (append_task)
+if (操作?) then (append_task / append_detail / append_result)
   |TranscriptTool|
-  :转为待写入 task TranscriptEvent;
+  :转换为待写入 TranscriptEvent;
   |TranscriptStore|
-  :append(event);
-  if (成功?) then (是)
+  :append(pending);
+  if (成功?) then (否)
     |TranscriptTool|
-    :转为 ViewRecord(seq=0) 并返回 AppendTaskResp;
-  else (TranscriptTaskNotFoundError)
-    |TranscriptTool|
-    :抛出 TranscriptReferenceError(field='parent_task_id');
-  else (TranscriptStoreError)
-    |TranscriptTool|
-    :记录脱敏 warning 并抛出 TranscriptAppendError;
+    :翻译为 TranscriptReferenceError 或 TranscriptAppendError;
+    stop
   endif
+  |TranscriptTool|
+  :返回 Append*Resp(含 ViewRecord/scope);
   stop
-elseif (append_detail)
+elseif (list_task_records)
   |TranscriptTool|
-  :转为待写入 detail TranscriptEvent;
   |TranscriptStore|
-  :append(event);
-  if (成功?) then (是)
+  :list_by_task(task_id);
+  if (成功?) then (否)
     |TranscriptTool|
-    :返回 AppendDetailResp(event_id);
-  else (TranscriptTaskNotFoundError)
-    |TranscriptTool|
-    :抛出 TranscriptReferenceError(field='task_id');
-  else (TranscriptStoreError)
-    |TranscriptTool|
-    :记录脱敏 warning 并抛出 TranscriptAppendError;
+    :翻译为 TranscriptTaskReadError;
+    stop
   endif
+  |TranscriptTool|
+  :按 seq <= through_seq 过滤并升序返回 ListTaskRecordsResp;
   stop
 else (snapshot)
   |TranscriptTool|
   |TranscriptStore|
   :snapshot();
-  if (成功?) then (是)
+  if (成功?) then (否)
     |TranscriptTool|
-    :批量转为有序 ViewRecord 元组并返回 SnapshotResp;
-  else (TranscriptStoreError)
-    |TranscriptTool|
-    :记录脱敏 warning 并抛出 TranscriptSnapshotError;
+    :翻译为 TranscriptSnapshotError;
+    stop
   endif
+  |TranscriptTool|
+  :返回 SnapshotResp(records);
   stop
 endif
 @enduml

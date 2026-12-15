@@ -105,6 +105,38 @@ def test_state_update_contract_runner_error_preserves_usage(kind: str, tmp_path:
     assert exc_info.value.code == "RUNNER_BUDGET_EXCEEDED"
 
 
+def test_real_state_update_tool_require_write_rejects_unmodified_state(tmp_path: Path) -> None:
+    """验证 require_write=True 时即使旧 state.md 存在且格式合法，未写入也抛出 StateOutputError。"""
+    (tmp_path / "state.md").write_text(f"# 当前任务 {TASK_ID}\n\n旧状态。\n", encoding="utf-8")
+    adapter = StateUpdateTool(
+        tmp_path,
+        FakeLlmRunner(
+            commands=[],
+            outcome=RunnerOutput(
+                final_text="no-op",
+                usage=RunnerUsage(
+                    model="fake",
+                    iterations=1,
+                    input_tokens=10,
+                    output_tokens=4,
+                    elapsed_ms=1,
+                ),
+            ),
+        ),
+    )
+    req = UpdateStateReq(
+        task_id=TASK_ID,
+        scope="level/1",
+        system_prompt="update state prompt",
+        new_trace=(ViewRecord(task_id=TASK_ID, seq=0, text='{"kind":"task"}'),),
+        transcript=(ViewRecord(task_id=TASK_ID, seq=0, text='{"kind":"task"}'),),
+        require_write=True,
+    )
+    with pytest.raises(StateOutputError) as exc_info:
+        adapter.update_state(req)
+    assert exc_info.value.usage == Usage(input_tokens=10, output_tokens=4)
+
+
 def test_real_state_update_tool_errors_on_tool_init_and_invalid_state_output(
     tmp_path: Path,
 ) -> None:

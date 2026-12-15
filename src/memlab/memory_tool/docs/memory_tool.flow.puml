@@ -1,139 +1,33 @@
-' 对象清单（流程图，范围：ScopedMemoryTool 命令执行、路径授权与视图/存储交互）
-' - Caller           抽象级别：模块外部调用方  范围：LlmRunner / SDK tool_runner / 测试调用方
-' - ScopedMemoryTool 抽象级别：模块门面与边界  范围：ScopedMemoryTool（scoped_memory_tool.py）
-' - PathScopeGuard   抽象级别：路径与权限校验  范围：paths.py（虚拟路径解析、区域授权、物理边界校验）
-' - VirtualView      抽象级别：只读内存视图    范围：views.py（VirtualViewIndex 与视图渲染）
-' - PhysicalStorage  抽象级别：物理文件存储    范围：files.py（安全列举、原子读写、子树预检删改）
-@startuml memory_tool_flow
-|Caller|
+@startuml memory-tool-flow
+' 对象清单
+'   RunnerOrAdapter: 调用方; 范围: 调用 call(input) 或 execute(command)
+'   ScopedMemoryTool: 记忆工具门面; 范围: 路径解析、区域鉴权、可选单文件写限制与 has_written 跟踪
+'   StorageOps: 物理/视图存储; 范围: 原子读写与只读虚拟视图
+title memory_tool 命令校验与执行流程（v2.1.0）
+skinparam defaultFontName "Microsoft YaHei"
+skinparam shadowing false
+
+|RunnerOrAdapter|
+|ScopedMemoryTool|
+|StorageOps|
+
+|RunnerOrAdapter|
 start
-:调用 call(input) 或 execute(command);
+:调用 view / create / str_replace / insert / delete / rename;
 |ScopedMemoryTool|
-if (经 call(input) 入口?) then (是)
-  :TypeAdapter 校验命令载荷;
-  if (载荷合法?) then (否)
-    :记录调试日志;
-    :raise ToolError;
-    |Caller|
-    :接收 is_error=true 工具结果;
-    stop
-  endif
-endif
-|ScopedMemoryTool|
-:分派到 view / create / str_replace / insert / delete / rename;
-|PathScopeGuard|
-:解析并校验虚拟路径（允许目录尾部斜杠，拒绝穿越与保留名）;
-if (虚拟路径合法?) then (否)
-  :raise MemoryPathError;
-  |ScopedMemoryTool|
-  if (经 call 入口?) then (是)
-    :转为 ToolError;
-    |Caller|
-    :接收 is_error=true;
-  else (否)
-    |Caller|
-    :捕获 MemoryPathError;
-  endif
+if (delete/rename 且设置了 allowed_write_path?) then (是)
+  :抛出 MemoryScopeError;
   stop
 endif
-|PathScopeGuard|
-:校验读或写区域授权（改名校验双端）;
-if (区域授权通过?) then (否)
-  :raise MemoryScopeError;
-  |ScopedMemoryTool|
-  if (经 call 入口?) then (是)
-    :转为 ToolError;
-    |Caller|
-    :接收 is_error=true;
-  else (否)
-    |Caller|
-    :捕获 MemoryScopeError;
-  endif
+:parse_virtual_path 并检查 MemoryScope 读/写权限;
+if (写命令且已设置 allowed_write_path 且路径 != allowed_write_path?) then (是)
+  :抛出 MemoryScopeError;
   stop
 endif
+|StorageOps|
+:执行安全物理存储或只读视图操作;
 |ScopedMemoryTool|
-if (操作为 view /memories 根目录?) then (是)
-  |PhysicalStorage|
-  :按 scope.read 收集已授权物理区域条目;
-  if (scope.read 含只读视图区域?) then (是)
-    |VirtualView|
-    :返回虚拟区域与任务子目录条目;
-    |PhysicalStorage|
-  endif
-  :拼接根列表字符串并返回;
-  |ScopedMemoryTool|
-elseif (操作为 view 只读视图?) then (是)
-  |VirtualView|
-  :按任务字典序与 ASCII 数值 seq 渲染目录或行号文本;
-  if (目标存在且编码/range 合法?) then (是)
-    :返回视图字符串;
-  else (否)
-    :raise MemoryCommandError / MemoryStorageError;
-  endif
-  |ScopedMemoryTool|
-else (物理读或物理写操作)
-  |PhysicalStorage|
-  :请求校验物理路径与区域对象类型;
-  |PathScopeGuard|
-  :逐级 lstat 校验（拒绝链接/多硬链接）并核对区域对象类型;
-  if (物理路径与类型校验通过?) then (否)
-    :raise MemoryPathError;
-    |PhysicalStorage|
-  else (是)
-    |PhysicalStorage|
-    if (操作为物理读取?) then (是)
-      :列举安全目录或读取 UTF-8 文本;
-    elseif (操作为 create?) then (是)
-      :检查目标不存在并新建缺失父目录;
-      :写同目录临时文件并 fsync;
-      if (写入与排他发布成功?) then (是)
-        :移除临时文件硬链接;
-        if (移除临时链接成功?) then (是)
-          :返回创建结果;
-        else (否)
-          :回滚目标链接并重试清理临时文件;
-          :逆序回收新建空父目录（持续失败则记告警并可能残留）;
-          :raise MemoryStorageError;
-        endif
-      else (否)
-        :清理临时文件并回滚新建父目录;
-        :raise MemoryStorageError / MemoryCommandError;
-      endif
-    elseif (操作为 str_replace / insert?) then (是)
-      :校验编辑条件并写入同目录临时文件;
-      if (原子替换成功?) then (是)
-        :返回编辑结果;
-      else (否)
-        :清理临时文件并 raise MemoryStorageError;
-      endif
-    else (delete / rename)
-      :按文件系统路径语义预检、禁止后代移动及目录子树安全性;
-      if (预检通过?) then (是)
-        :执行删除或新建父目录并改名;
-        if (文件系统操作成功?) then (否)
-          :改名失败时回滚新建父目录;
-          :raise MemoryStorageError / MemoryCommandError;
-        endif
-      else (否)
-        :保持原状态并 raise MemoryCommandError / MemoryPathError;
-      endif
-    endif
-  endif
-  |ScopedMemoryTool|
-endif
-if (发生 MemoryToolError?) then (是)
-  if (经 call 入口?) then (是)
-    :记录调试日志并转为 ToolError;
-    |Caller|
-    :接收 is_error=true;
-  else (否)
-    |Caller|
-    :捕获具名 MemoryToolError;
-  endif
-else (否)
-  :校验返回非空 str postcondition;
-  |Caller|
-  :接收命令执行结果字符串;
-endif
+:写命令成功后置 has_written=True;
+:返回结果字符串;
 stop
 @enduml

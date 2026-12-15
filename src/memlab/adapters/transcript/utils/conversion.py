@@ -6,6 +6,7 @@ from uuid import UUID
 
 from memlab.adapters.transcript.schemas import (
     AppendDetailReq,
+    AppendResultReq,
     AppendTaskReq,
     ViewRecord,
 )
@@ -34,6 +35,24 @@ def to_pending_detail_event(req: AppendDetailReq) -> TranscriptEvent:
         kind="detail",
         task_id=req.task_id,
         text=req.text,
+        occurred_at=req.occurred_at,
+        metadata=tuple(
+            TranscriptMetadataPair(key=item.key, value=item.value) for item in req.metadata
+        ),
+        payload_json=req.payload_json,
+    )
+
+
+def to_pending_result_event(req: AppendResultReq) -> TranscriptEvent:
+    """将 AppendResultReq 信封转换为待写入的 result 类型 TranscriptEvent。"""
+    return TranscriptEvent(
+        kind="result",
+        task_id=req.task_id,
+        estimated_result=req.estimated_result,
+        estimated_reason=req.estimated_reason,
+        verified_result=req.verified_result,
+        verified_reason=req.verified_reason,
+        verifier=req.verifier,
         occurred_at=req.occurred_at,
         metadata=tuple(
             TranscriptMetadataPair(key=item.key, value=item.value) for item in req.metadata

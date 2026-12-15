@@ -24,10 +24,21 @@ def to_memory_view_records(records: tuple[ViewRecord, ...]) -> tuple[MemoryViewR
     )
 
 
-def build_user_message(task_id: UUID, scope: str) -> str:
-    """构造仅包含任务 UUID、作用域与新轨迹逻辑路径的用户消息（不内联正文）。"""
+def build_user_message(
+    task_id: UUID,
+    scope: str,
+    *,
+    trace_path: str | None = None,
+    result_seq: int | None = None,
+) -> str:
+    """构造仅包含任务 UUID、作用域、可选结果序号与新轨迹逻辑路径的用户消息（不内联正文）。"""
+    effective_path = (
+        trace_path if trace_path is not None else f"/memories/new-trace/{task_id}/0.txt"
+    )
+    seq_line = f"结果序号: {result_seq}\n" if result_seq is not None else ""
     return (
         f"当前任务 UUID: {task_id}\n"
         f"作用域: {scope}\n"
-        f"本次新轨迹路径: /memories/new-trace/{task_id}/0.txt"
+        f"{seq_line}"
+        f"本次新轨迹路径: {effective_path}"
     )

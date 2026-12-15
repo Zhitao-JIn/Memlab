@@ -1,5 +1,5 @@
-版本：v1.0.0
-摘要：orchestrator 模块 1.0 契约：WriteFlow 写任务/写细节编排流程、可观测性账本与软预算告警规则，以及内置更新状态提示词。
+版本：v2.0.0
+摘要：orchestrator 模块 2.0 契约：WriteFlow 构造新增 NoteWriteProtocol、IndexUpdateProtocol 与对应提示词加载器，新增 write_result 与 verify_result 编排流程、可观测性包装与三份提示词。
 
 # orchestrator 模块 spec
 
@@ -7,20 +7,22 @@
 
 ### 1. 导出路径
 - `memlab.orchestrator`：`WriteFlow`
-- `memlab.orchestrator.prompts`：`load_update_state_prompt`
-- `memlab.orchestrator.observability`：`EnvelopeObserver`、`ObservationLedger`、`ObservationRecord`、`ObservationSummary`、`ObservedWriteFlow`、`ObservedTranscriptTool`、`ObservedStateUpdateTool`、`TokenBudget`、`summarize_envelope`
+- `memlab.orchestrator.prompts`：`load_update_state_prompt`、`load_write_note_prompt`、`load_update_index_prompt`
+- `memlab.orchestrator.observability`：`EnvelopeObserver`、`ObservationLedger`、`ObservationRecord`、`ObservationSummary`、`ObservedWriteFlow`、`ObservedTranscriptTool`、`ObservedStateUpdateTool`、`ObservedNoteWriteTool`、`ObservedIndexUpdateTool`、`TokenBudget`、`summarize_envelope`
 
 ### 2. 流程与隔离约束
-- `WriteFlow` 实现 `WriteFlowProtocol`，仅依赖注入的 `TranscriptProtocol`、`StateUpdateProtocol`、`prompt_loader` 与 `task_lock`；不直接导入业务模块（`transcript`、`llm`、`memory_tool`、`trace`）或 `anthropic` SDK。
-- `write_task` 在实例锁内按序执行：
-  1. `TranscriptProtocol.append_task`：父任务不存在或存储失败时抛出 `WriteTaskReferenceError` / `WritePersistenceError`，不读取快照、不加载提示词、不启动状态更新。
-  2. `TranscriptProtocol.snapshot`：失败时返回已落盘 `task_id`、零用量与 `state_error`。
-  3. `prompt_loader()`：加载或校验失败时返回已落盘 `task_id`、零用量与 `PROMPT_LOAD_ERROR`，跳过状态更新。
-  4. `StateUpdateProtocol.update_state`：失败时返回已落盘 `task_id`、已消耗 `Usage` 与 `state_error`；成功返回 `task_id`、`Usage` 与 `state_error=None`。
+- `WriteFlow` 实现 `WriteFlowProtocol`，仅依赖注入的 `TranscriptProtocol`、`StateUpdateProtocol`、`NoteWriteProtocol`、`IndexUpdateProtocol`、三份提示词加载器与 `task_lock`；不直接导入业务模块（`transcript`、`llm`、`memory_tool`、`trace`）或 `anthropic` SDK。
+- `write_task` 在共享写锁内按序执行 `append_task` -> `snapshot` -> `update_state`。
 - `write_detail` 直接调用 `TranscriptProtocol.append_detail`，不读取快照、不更新状态、不调用模型。
+- `write_result` 在共享写锁内按序执行：
+  1. `TranscriptProtocol.append_result`（估计组）：落盘前引用无效或存储失败抛出 `WriteTaskReferenceError` / `WritePersistenceError`。
+  2. `TranscriptProtocol.list_task_records(through_seq=result_seq)`：失败返回 `NOTE_WRITE_FAILED`（零用量）。
+  3. 加载 `write_note.txt` 并调用 `NoteWriteProtocol.write_note`：失败返回 `NOTE_WRITE_FAILED`（保留已消耗用量）。
+  4. 加载 `update_index.txt` 并调用 `IndexUpdateProtocol.update_index`：失败返回 `INDEX_UPDATE_FAILED`（累计用量）。
+  5. `TranscriptProtocol.snapshot`、加载 `update_state.txt` 并调用 `StateUpdateProtocol.update_state(require_write=True)`：失败返回 `STATE_UPDATE_FAILED`（累计用量）；成功返回 `error=None` 与累计用量。
+- `verify_result` 在共享写锁内执行上述第 1~4 步（结果来源为 `"verified"`），索引成功后直接返回，不读取快照、不更新状态。
 
 ### 3. 可观测性与软预算
 - `ObservedWriteFlow` 为每次调用创建独立 `call_id` 与独立 `call_usage`；每次出站信封往返共享同一 `step_id`。
-- 摘要字段遵循白名单脱敏：仅记录操作名、关联 UUID、是否有父任务、文本/载荷长度、记录数与成功/失败状态；不保存正文、提示词、模型输出、原始异常消息、物理路径或元数据值。
-- 模型用量仅在出站模型终态计入一次（成功与具名错误均计入）；当累计 `input_tokens > input_token_budget` 或 `output_tokens > output_token_budget` 时标记 `over_budget=True` 并发出一次结构化 warning，流程继续且不中断、不抛错。
-- 账本写入 `<data_root>/observability.jsonl` 失败时仅记录脱敏 warning，不影响业务返回。
+- 摘要字段遵循白名单脱敏：仅记录操作名、关联 UUID、结果序号/来源、长度/计数与成功/失败状态。
+- 模型用量仅在出站模型终态（`ObservedStateUpdateTool`、`ObservedNoteWriteTool`、`ObservedIndexUpdateTool`）计入一次（成功与具名错误均计入）；超软阈值时标记 `over_budget=True` 并发出一次 warning，不中断业务。

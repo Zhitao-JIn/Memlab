@@ -10,6 +10,8 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from memlab.adapters.host.host_facade import HostFacade
+from memlab.adapters.index_update.index_update_tool import IndexUpdateTool
+from memlab.adapters.note_write.note_write_tool import NoteWriteTool
 from memlab.adapters.state_update.state_update_tool import StateUpdateTool
 from memlab.adapters.transcript.transcript_tool import TranscriptTool
 from memlab.errors import AssemblyError
@@ -19,13 +21,32 @@ from memlab.orchestrator import WriteFlow
 from memlab.orchestrator.observability import (
     EnvelopeObserver,
     ObservationLedger,
+    ObservedIndexUpdateTool,
+    ObservedNoteWriteTool,
     ObservedStateUpdateTool,
     ObservedTranscriptTool,
     ObservedWriteFlow,
     TokenBudget,
 )
-from memlab.orchestrator.prompts import load_update_state_prompt
+from memlab.orchestrator.prompts import (
+    load_update_index_prompt,
+    load_update_state_prompt,
+    load_write_note_prompt,
+)
 from memlab.transcript import JsonlTranscriptStore, TranscriptStoreError
+
+_ROOT_LOCKS_GUARD = threading.Lock()
+_ROOT_LOCKS: dict[Path, threading.Lock] = {}
+
+
+def _get_shared_write_lock(resolved_root: Path) -> threading.Lock:
+    """为同一规范化 data_root 返回进程内共享的写流程串行锁。"""
+    with _ROOT_LOCKS_GUARD:
+        lock = _ROOT_LOCKS.get(resolved_root)
+        if lock is None:
+            lock = threading.Lock()
+            _ROOT_LOCKS[resolved_root] = lock
+        return lock
 
 
 class _RunnerSettings(BaseModel):
@@ -193,12 +214,24 @@ def build_memory(
         StateUpdateTool(resolved_root, effective_runner),
         observer,
     )
+    note_write_tool = ObservedNoteWriteTool(
+        NoteWriteTool(resolved_root, effective_runner),
+        observer,
+    )
+    index_update_tool = ObservedIndexUpdateTool(
+        IndexUpdateTool(resolved_root, effective_runner),
+        observer,
+    )
     write_flow = ObservedWriteFlow(
         WriteFlow(
             transcript_tool,
             state_update_tool,
+            note_write_tool,
+            index_update_tool,
             load_update_state_prompt,
-            threading.Lock(),
+            load_write_note_prompt,
+            load_update_index_prompt,
+            _get_shared_write_lock(resolved_root),
         ),
         observer,
     )

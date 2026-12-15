@@ -60,19 +60,31 @@ class StateUpdateTool:
         assert isinstance(req, UpdateStateReq), "req must be an UpdateStateReq"
 
         # step 1: 构造限定读写权限与只读视图的 ScopedMemoryTool
+        allowed_write_path = "/memories/state.md" if req.require_write else None
         try:
             memory_tool = ScopedMemoryTool(
                 self._memory_root,
                 build_state_update_scope(),
                 new_trace=to_memory_view_records(req.new_trace),
                 transcript=to_memory_view_records(req.transcript),
+                allowed_write_path=allowed_write_path,
             )
         except MemoryToolError as exc:
             logger.warning("state_update_tool_init_failed error_code=%s", exc.code)
             raise StateToolError(f"Failed to initialize memory tool: {exc.code}") from exc
 
         # step 2: 调用 runner 执行一次独立状态更新循环
-        user_message = build_user_message(req.task_id, req.scope)
+        trace_path = (
+            f"/memories/new-trace/{req.task_id}/"
+            if req.require_write or len(req.new_trace) != 1 or req.new_trace[0].seq != 0
+            else f"/memories/new-trace/{req.task_id}/0.txt"
+        )
+        user_message = build_user_message(
+            req.task_id,
+            req.scope,
+            trace_path=trace_path,
+            result_seq=req.result_seq,
+        )
         try:
             output = self._runner.run(req.system_prompt, user_message, memory_tool)
         except RunnerError as exc:
@@ -80,8 +92,9 @@ class StateUpdateTool:
                 input_tokens=exc.usage.input_tokens,
                 output_tokens=exc.usage.output_tokens,
             )
+            logger.warning("state_update_runner_failed error_code=%s", exc.code)
             raise StateRunnerError(
-                exc.message,
+                f"State update runner failed ({exc.code})",
                 usage=usage,
                 code=exc.code,
             ) from exc
@@ -91,7 +104,14 @@ class StateUpdateTool:
             output_tokens=output.usage.output_tokens,
         )
 
-        # step 3: 通过记忆工具校验 /memories/state.md 首行与非空正文
+        # step 3: 若要求本次写入则校验写入标志，并通过记忆工具校验 /memories/state.md 首行与非空正文
+        if req.require_write and not memory_tool.has_written:
+            logger.warning("state_update_output_not_written task_id=%s", req.task_id)
+            raise StateOutputError(
+                "State file /memories/state.md was not written during this update",
+                usage=usage,
+            )
+
         failure_reason = verify_state_file_output(memory_tool, req.task_id)
         if failure_reason is not None:
             logger.warning("state_update_output_invalid task_id=%s", req.task_id)

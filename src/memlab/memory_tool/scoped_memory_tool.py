@@ -54,19 +54,23 @@ class ScopedMemoryTool(BetaAbstractMemoryTool):
         *,
         new_trace: tuple[MemoryViewRecord, ...] = (),
         transcript: tuple[MemoryViewRecord, ...] = (),
+        allowed_write_path: str | None = None,
     ) -> None:
         """初始化作用域受限的记忆工具。
 
         承诺:
             绑定已存在的受控物理根目录与范围配置，索引两份只读内存视图；
-            对全部模型记忆命令强制执行路径安全校验与区域权限隔离。
+            对全部模型记忆命令强制执行路径安全校验与区域权限隔离；
+            若提供 allowed_write_path，则仅放行该精确虚拟文件的创建与编辑并禁止删除/改名。
         失败:
             root_dir 不存在、非目录或自身为符号链接/重解析点时抛出 MemoryPathError；
             底层 stat 失败抛出 MemoryStorageError；
-            视图内存在重复 (task_id, seq) 抛出 MemoryCommandError。
+            视图内存在重复 (task_id, seq) 抛出 MemoryCommandError；
+            allowed_write_path 非法抛出 MemoryPathError。
         前置:
             root_dir 为宿主提供的受控现有物理目录 Path（避免并发替换根目录或组件）；
-            scope 为 MemoryScope 实例；new_trace 与 transcript 均为 MemoryViewRecord 元组。
+            scope 为 MemoryScope 实例；new_trace 与 transcript 均为 MemoryViewRecord 元组；
+            allowed_write_path 为 None 或规范 /memories/... 文件路径。
         """
         assert isinstance(root_dir, Path), "root_dir must be a Path"
         assert isinstance(scope, MemoryScope), "scope must be a MemoryScope"
@@ -76,12 +80,29 @@ class ScopedMemoryTool(BetaAbstractMemoryTool):
         assert isinstance(transcript, tuple) and all(
             isinstance(item, MemoryViewRecord) for item in transcript
         ), "transcript must be a tuple of MemoryViewRecord"
+        if allowed_write_path is not None:
+            assert isinstance(allowed_write_path, str) and allowed_write_path.strip(), (
+                "allowed_write_path must be a non-empty str"
+            )
 
         super().__init__()
         self._root_dir = validate_physical_root(root_dir)
         self._scope = scope
         self._new_trace_index = VirtualViewIndex(new_trace)
         self._transcript_index = VirtualViewIndex(transcript)
+        if allowed_write_path is not None:
+            parsed_allowed = parse_virtual_path(allowed_write_path)
+            if parsed_allowed.is_root:
+                raise MemoryScopeError("allowed_write_path cannot be /memories root")
+            self._allowed_write_path: str | None = parsed_allowed.virtual_path
+        else:
+            self._allowed_write_path = None
+        self._has_written = False
+
+    @property
+    def has_written(self) -> bool:
+        """返回本工具实例自创建以来是否已成功执行过写操作。"""
+        return self._has_written
 
     @override
     def call(self, input: object) -> str:
@@ -183,11 +204,14 @@ class ScopedMemoryTool(BetaAbstractMemoryTool):
         )
         parsed = parse_virtual_path(command.path)
         require_write_access(self._scope, parsed)
+        if self._allowed_write_path is not None and parsed.virtual_path != self._allowed_write_path:
+            raise MemoryScopeError(f"Write restricted to {self._allowed_write_path}")
         result = create_physical_file(
             self._root_dir,
             parsed,
             command.file_text,
         )
+        self._has_written = True
         assert isinstance(result, str) and len(result) > 0, "create must return non-empty str"
         return result
 
@@ -208,6 +232,8 @@ class ScopedMemoryTool(BetaAbstractMemoryTool):
         )
         parsed = parse_virtual_path(command.path)
         require_write_access(self._scope, parsed)
+        if self._allowed_write_path is not None and parsed.virtual_path != self._allowed_write_path:
+            raise MemoryScopeError(f"Write restricted to {self._allowed_write_path}")
         result = str_replace_physical_file(
             self._root_dir,
             parsed.parts,
@@ -215,6 +241,7 @@ class ScopedMemoryTool(BetaAbstractMemoryTool):
             command.old_str,
             command.new_str,
         )
+        self._has_written = True
         assert isinstance(result, str) and len(result) > 0, "str_replace must return non-empty str"
         return result
 
@@ -235,6 +262,8 @@ class ScopedMemoryTool(BetaAbstractMemoryTool):
         )
         parsed = parse_virtual_path(command.path)
         require_write_access(self._scope, parsed)
+        if self._allowed_write_path is not None and parsed.virtual_path != self._allowed_write_path:
+            raise MemoryScopeError(f"Write restricted to {self._allowed_write_path}")
         result = insert_physical_file(
             self._root_dir,
             parsed.parts,
@@ -242,6 +271,7 @@ class ScopedMemoryTool(BetaAbstractMemoryTool):
             command.insert_line,
             command.insert_text,
         )
+        self._has_written = True
         assert isinstance(result, str) and len(result) > 0, "insert must return non-empty str"
         return result
 
@@ -261,9 +291,12 @@ class ScopedMemoryTool(BetaAbstractMemoryTool):
         assert isinstance(command, BetaMemoryTool20250818DeleteCommand), (
             "command must be BetaMemoryTool20250818DeleteCommand"
         )
+        if self._allowed_write_path is not None:
+            raise MemoryScopeError("delete is not permitted under single-file write restriction")
         parsed = parse_virtual_path(command.path)
         require_write_access(self._scope, parsed)
         result = delete_physical_target(self._root_dir, parsed)
+        self._has_written = True
         assert isinstance(result, str) and len(result) > 0, "delete must return non-empty str"
         return result
 
@@ -284,11 +317,14 @@ class ScopedMemoryTool(BetaAbstractMemoryTool):
         assert isinstance(command, BetaMemoryTool20250818RenameCommand), (
             "command must be BetaMemoryTool20250818RenameCommand"
         )
+        if self._allowed_write_path is not None:
+            raise MemoryScopeError("rename is not permitted under single-file write restriction")
         old_parsed = parse_virtual_path(command.old_path)
         new_parsed = parse_virtual_path(command.new_path)
         require_write_access(self._scope, old_parsed)
         require_write_access(self._scope, new_parsed)
         result = rename_physical_target(self._root_dir, old_parsed, new_parsed)
+        self._has_written = True
         assert isinstance(result, str) and len(result) > 0, "rename must return non-empty str"
         return result
 

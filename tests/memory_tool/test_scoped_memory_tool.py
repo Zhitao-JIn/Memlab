@@ -86,6 +86,7 @@ def _try_create_symlink(link_path: Path, target_path: Path, *, is_dir: bool) -> 
 def test_lazy_exports_and_error_hierarchy() -> None:
     """验证 memlab.memory_tool 懒加载出口、未知属性与错误继承根。"""
     assert set(memory_tool_pkg.__all__) == {
+        "MAX_VIEW_LINES",
         "MemoryCommandError",
         "MemoryPathError",
         "MemoryScopeError",
@@ -948,3 +949,55 @@ def test_seeded_atomic_edit_preserves_lf_bytes_without_crlf(tmp_path: Path) -> N
     seeded_inserted = seeded_state.read_bytes()
     assert seeded_inserted == b"x\ni\ny\nc\n"
     assert b"\r" not in seeded_inserted
+
+
+def test_allowed_write_path_and_has_written_flag(tmp_path: Path) -> None:
+    """验证单文件写限制仅放行指定文件的创建与编辑、拒绝删除/改名并记录 has_written。"""
+    _seed_memory_tree(tmp_path)
+    target = f"/memories/notes/{TASK_A}.md"
+    tool = ScopedMemoryTool(tmp_path, SCOPE_TAKE_NOTES, allowed_write_path=target)
+    assert tool.has_written is False
+
+    # 拒绝写入其他笔记、删除或改名
+    with pytest.raises(MemoryScopeError):
+        tool.create(
+            BetaMemoryTool20250818CreateCommand(
+                command="create",
+                path=f"/memories/notes/{TASK_B}.md",
+                file_text="other",
+            )
+        )
+    with pytest.raises(ToolError):
+        tool.call({"command": "create", "path": f"/memories/notes/{TASK_B}.md", "file_text": "no"})
+    with pytest.raises(MemoryScopeError):
+        tool.delete(BetaMemoryTool20250818DeleteCommand(command="delete", path=target))
+    with pytest.raises(MemoryScopeError):
+        tool.rename(
+            BetaMemoryTool20250818RenameCommand(
+                command="rename",
+                old_path=target,
+                new_path=f"/memories/notes/{TASK_B}.md",
+            )
+        )
+    assert tool.has_written is False
+
+    # 放行目标文件的 create 与 str_replace 并更新 has_written
+    tool.create(
+        BetaMemoryTool20250818CreateCommand(
+            command="create",
+            path=target,
+            file_text="line 1\n",
+        )
+    )
+    assert tool.has_written is True
+    tool.str_replace(
+        BetaMemoryTool20250818StrReplaceCommand(
+            command="str_replace",
+            path=target,
+            old_str="line 1",
+            new_str="line 1 updated",
+        )
+    )
+    assert (tmp_path / "notes" / f"{TASK_A}.md").read_text(encoding="utf-8").startswith(
+        "line 1 updated"
+    )

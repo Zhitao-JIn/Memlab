@@ -1,10 +1,32 @@
 {
   "prompts": {
+    "anthropic_memory_20250818_system_prompt": {
+      "owner": "anthropic",
+      "kind": "external",
+      "external_id": "anthropic:memory_20250818:server-system-prompt",
+      "version": "1.0.0",
+      "sha256": "de29280708c16b0d559e41cfca3476a1dd558b45f260d9bc8dc616c97e9066fc"
+    },
+    "update_index": {
+      "owner": "orchestrator",
+      "kind": "local",
+      "path": "src/memlab/orchestrator/prompts/update_index.txt",
+      "version": "1.0.0",
+      "sha256": "e8b4a064ecae5fb28a97a445415a9509237297d4ed8e5e9fdf96a0e8af3e6b0b"
+    },
     "update_state": {
       "owner": "orchestrator",
+      "kind": "local",
       "path": "src/memlab/orchestrator/prompts/update_state.txt",
+      "version": "1.1.0",
+      "sha256": "789a0fac44315573502b99ef0a8d06bd71baa81913da67e259a0693ab147b037"
+    },
+    "write_note": {
+      "owner": "orchestrator",
+      "kind": "local",
+      "path": "src/memlab/orchestrator/prompts/write_note.txt",
       "version": "1.0.0",
-      "sha256": "6c9dcdd60215ae9ef9b925d64fcc89fecb7b637bf114e54c28867e4bc5136ccc"
+      "sha256": "d82f5ea85d2b13d2f0a97791fba69190c8be2a2578ab58ff40605796d9e19fe3"
     }
   }
 }

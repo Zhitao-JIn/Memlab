@@ -1,0 +1,51 @@
+@startuml index-update-flow
+' 对象清单
+'   Orchestrator: 编排层; 范围: 传入 UpdateIndexReq 并接收 UpdateIndexResp 或 IndexUpdateError
+'   IndexUpdateTool: 出站适配器; 范围: 预检原索引、构造 IndexScopedMemoryTool 并校验产物
+'   IndexMemoryTool: 受控记忆工具; 范围: 仅读 NOTES/INDEX，仅放行 /memories/index.md 的合法创建/追加/原位替换
+'   Runner: 模型运行器; 范围: LlmRunnerProtocol
+title adapters/index_update 适配流程
+skinparam defaultFontName "Microsoft YaHei"
+skinparam shadowing false
+
+|Orchestrator|
+|IndexUpdateTool|
+|IndexMemoryTool|
+|Runner|
+
+|Orchestrator|
+start
+|IndexUpdateTool|
+:接收 UpdateIndexReq(task_id, result_seq, system_prompt);
+|IndexMemoryTool|
+:预检现有 /memories/index.md 并构造 IndexScopedMemoryTool;
+if (初始化与原索引预检通过?) then (否)
+  |IndexUpdateTool|
+  :抛出 IndexToolError(ZERO_USAGE) 且保留原文件;
+  |Orchestrator|
+  stop
+endif
+|Runner|
+:run(system_prompt, user_message, memory_tool);
+|IndexMemoryTool|
+:写前模拟校验 create/str_replace/insert 并返回结果或拒绝;
+|Runner|
+if (runner 成功?) then (否)
+  |IndexUpdateTool|
+  :抛出 IndexRunnerError(脱敏说明, 下游 code, usage);
+  |Orchestrator|
+  stop
+endif
+|IndexUpdateTool|
+|IndexMemoryTool|
+:检查 has_written 并 view(/memories/index.md);
+|IndexUpdateTool|
+if (已写入且唯一条目与其余条目校验通过?) then (否)
+  :抛出 IndexOutputError(usage);
+  |Orchestrator|
+  stop
+endif
+:返回 UpdateIndexResp(usage);
+|Orchestrator|
+stop
+@enduml

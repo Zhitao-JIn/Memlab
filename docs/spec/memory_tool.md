@@ -1,5 +1,5 @@
-版本：v2.0.0
-摘要：memory_tool 模块 2.0 契约：限定 MemoryViewRecord.seq 上限为 2**63 - 1，并明确 create 发布后清理重试与持续故障残留边界。
+版本：v2.1.0
+摘要：memory_tool 模块 2.1 契约：ScopedMemoryTool 新增可选单文件写限制 allowed_write_path 与只读写入状态属性 has_written。
 
 # memory_tool 模块 spec
 
@@ -7,7 +7,7 @@
 
 ### 1. 导出路径
 - `memlab.memory_tool.schemas`：`MemoryRegion`、`MemoryScope`、`MemoryViewRecord`
-- `memlab.memory_tool`（根出口懒加载）：`ScopedMemoryTool`、`MemoryToolError`、`MemoryScopeError`、`MemoryPathError`、`MemoryCommandError`、`MemoryStorageError`
+- `memlab.memory_tool`（根出口懒加载）：`ScopedMemoryTool`、`MAX_VIEW_LINES`、`MemoryToolError`、`MemoryScopeError`、`MemoryPathError`、`MemoryCommandError`、`MemoryStorageError`
 - 隔离约束：单独导入 `memlab.memory_tool.schemas` 时，`memlab.memory_tool.scoped_memory_tool`、`memlab.memory_tool.errors`、`memlab.memory_tool.utils` 与 `anthropic` 不得进入 `sys.modules`。
 
 ### 2. 数据契约（`memlab.memory_tool.schemas`）
@@ -51,8 +51,9 @@
 ### 5. 工具门面（`ScopedMemoryTool`）
 - 继承 `anthropic.tools.BetaAbstractMemoryTool`，可直接传入 `LlmRunnerProtocol.run(..., memory_tool=...)`。
 - 构造签名：
-  `ScopedMemoryTool(root_dir: Path, scope: MemoryScope, *, new_trace: tuple[MemoryViewRecord, ...] = (), transcript: tuple[MemoryViewRecord, ...] = ())`
-  - 承诺：绑定已存在的受控物理根目录与范围配置，索引两份只读内存视图；对所有命令执行路径安全校验、区域授权与原子存储操作。
+  `ScopedMemoryTool(root_dir: Path, scope: MemoryScope, *, new_trace: tuple[MemoryViewRecord, ...] = (), transcript: tuple[MemoryViewRecord, ...] = (), allowed_write_path: str | None = None)`
+  - 承诺：绑定已存在的受控物理根目录与范围配置，索引两份只读内存视图；对所有命令执行路径安全校验、区域授权与原子存储操作；若提供 `allowed_write_path`，则仅放行该精确虚拟文件的 `create`/`str_replace`/`insert` 并禁止 `delete`/`rename`。
+  - 属性：`has_written: bool`（只读），记录本工具实例自创建以来是否已成功执行过写操作。
   - 失败：`root_dir` 不存在、非目录、自身为符号链接/重解析点时抛出 `MemoryPathError`；底层 `stat` 失败抛出 `MemoryStorageError`；视图内存在重复 `(task_id, seq)` 时抛出 `MemoryCommandError`。
   - 前置：`root_dir` 为宿主提供的受控现有物理目录 `Path`（宿主须避免其他进程并发替换根目录或路径组件），`scope` 为 `MemoryScope`，`new_trace` 与 `transcript` 为 `MemoryViewRecord` 元组。
 - 命令边界：

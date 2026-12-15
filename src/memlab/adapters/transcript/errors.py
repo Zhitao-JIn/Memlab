@@ -92,3 +92,19 @@ class TranscriptSnapshotError(TranscriptAdapterError):
             message 为非空白字符串。
         """
         super().__init__(message, code="TRANSCRIPT_SNAPSHOT_ERROR")
+
+
+class TranscriptTaskReadError(TranscriptAdapterError):
+    """按任务读取或转换轨迹记录失败时抛出的错误。"""
+
+    def __init__(self, message: str) -> None:
+        """初始化任务轨迹读取失败错误。
+
+        承诺:
+            构造错误码为 TRANSCRIPT_TASK_READ_ERROR 的异常实例。
+        失败:
+            message 非非空白字符串时触发 AssertionError。
+        前置:
+            message 为非空白字符串。
+        """
+        super().__init__(message, code="TRANSCRIPT_TASK_READ_ERROR")

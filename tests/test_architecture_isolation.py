@@ -270,7 +270,7 @@ def test_legacy_facade_envelopes_removed_from_exports() -> None:
 def test_orchestrator_and_adapters_respect_dependency_direction() -> None:
     """AST 扫描确认 orchestrator、adapters 与业务模块严格遵守单向依赖隔离。"""
     violations: list[str] = []
-    adapter_dirs = ("host", "transcript", "state_update")
+    adapter_dirs = ("host", "transcript", "state_update", "note_write", "index_update")
 
     # step 1: 业务模块不得导入 adapters 或 orchestrator
     for owner in BUSINESS_MODULES:
@@ -314,6 +314,8 @@ def test_importing_root_and_adapter_contracts_does_not_load_impl_or_sdk() -> Non
         "    'memlab.adapters.host',\n"
         "    'memlab.adapters.transcript',\n"
         "    'memlab.adapters.state_update',\n"
+        "    'memlab.adapters.note_write',\n"
+        "    'memlab.adapters.index_update',\n"
         "    'memlab.orchestrator',\n"
         "):\n"
         "    importlib.import_module(name)\n"
@@ -323,6 +325,10 @@ def test_importing_root_and_adapter_contracts_does_not_load_impl_or_sdk() -> Non
         "    'memlab.adapters.transcript.mock',\n"
         "    'memlab.adapters.state_update.state_update_tool',\n"
         "    'memlab.adapters.state_update.mock',\n"
+        "    'memlab.adapters.note_write.note_write_tool',\n"
+        "    'memlab.adapters.note_write.mock',\n"
+        "    'memlab.adapters.index_update.index_update_tool',\n"
+        "    'memlab.adapters.index_update.mock',\n"
         ")\n"
         "leaked_impl = [m for m in forbidden_impls if m in sys.modules]\n"
         "assert not leaked_impl, f'adapter implementations leaked: {leaked_impl}'\n"

@@ -15,10 +15,22 @@ from memlab.adapters.host.schemas import (
     MetadataPair as HostMetadataPair,
 )
 from memlab.adapters.host.schemas import (
+    VerifyResultReq as HostVerifyResultReq,
+)
+from memlab.adapters.host.schemas import (
+    VerifyResultResp as HostVerifyResultResp,
+)
+from memlab.adapters.host.schemas import (
     WriteDetailReq as HostWriteDetailReq,
 )
 from memlab.adapters.host.schemas import (
     WriteDetailResp as HostWriteDetailResp,
+)
+from memlab.adapters.host.schemas import (
+    WriteResultReq as HostWriteResultReq,
+)
+from memlab.adapters.host.schemas import (
+    WriteResultResp as HostWriteResultResp,
 )
 from memlab.adapters.host.schemas import (
     WriteTaskReq as HostWriteTaskReq,
@@ -39,10 +51,22 @@ from memlab.facade.schemas import (
     MetadataPair as FacadeMetadataPair,
 )
 from memlab.facade.schemas import (
+    VerifyResultReq as FacadeVerifyResultReq,
+)
+from memlab.facade.schemas import (
+    VerifyResultResp as FacadeVerifyResultResp,
+)
+from memlab.facade.schemas import (
     WriteDetailReq as FacadeWriteDetailReq,
 )
 from memlab.facade.schemas import (
     WriteDetailResp as FacadeWriteDetailResp,
+)
+from memlab.facade.schemas import (
+    WriteResultReq as FacadeWriteResultReq,
+)
+from memlab.facade.schemas import (
+    WriteResultResp as FacadeWriteResultResp,
 )
 from memlab.facade.schemas import (
     WriteTaskReq as FacadeWriteTaskReq,
@@ -166,6 +190,71 @@ def to_facade_write_task_resp(resp: HostWriteTaskResp) -> FacadeWriteTaskResp:
 def to_facade_write_detail_resp(resp: HostWriteDetailResp) -> FacadeWriteDetailResp:
     """将内部 WriteDetailResp 信封转换为公开 WriteDetailResp。"""
     return FacadeWriteDetailResp(accepted=resp.accepted)
+
+
+def to_host_write_result_req(req: FacadeWriteResultReq) -> HostWriteResultReq:
+    """校验公开 WriteResultReq 边界并转换为内部 WriteResultReq 信封。"""
+    validated = _revalidate_boundary_request(req, FacadeWriteResultReq)
+    return HostWriteResultReq(
+        task_id=validated.task_id,
+        estimated_result=validated.estimated_result,
+        estimated_reason=validated.estimated_reason,
+        occurred_at=validated.occurred_at,
+        metadata=tuple(
+            HostMetadataPair(key=item.key, value=item.value) for item in validated.metadata
+        ),
+        payload_json=validated.payload_json,
+    )
+
+
+def to_host_verify_result_req(req: FacadeVerifyResultReq) -> HostVerifyResultReq:
+    """校验公开 VerifyResultReq 边界并转换为内部 VerifyResultReq 信封。"""
+    validated = _revalidate_boundary_request(req, FacadeVerifyResultReq)
+    return HostVerifyResultReq(
+        task_id=validated.task_id,
+        verified_result=validated.verified_result,
+        verified_reason=validated.verified_reason,
+        verifier=validated.verifier,
+        occurred_at=validated.occurred_at,
+        metadata=tuple(
+            HostMetadataPair(key=item.key, value=item.value) for item in validated.metadata
+        ),
+        payload_json=validated.payload_json,
+    )
+
+
+def to_facade_write_result_resp(resp: HostWriteResultResp) -> FacadeWriteResultResp:
+    """将内部 WriteResultResp 信封转换为公开 WriteResultResp。"""
+    error = (
+        FacadeFailure(code=resp.error.code, message=resp.error.message)
+        if resp.error is not None
+        else None
+    )
+    return FacadeWriteResultResp(
+        accepted=resp.accepted,
+        usage=FacadeUsage(
+            input_tokens=resp.usage.input_tokens,
+            output_tokens=resp.usage.output_tokens,
+        ),
+        error=error,
+    )
+
+
+def to_facade_verify_result_resp(resp: HostVerifyResultResp) -> FacadeVerifyResultResp:
+    """将内部 VerifyResultResp 信封转换为公开 VerifyResultResp。"""
+    error = (
+        FacadeFailure(code=resp.error.code, message=resp.error.message)
+        if resp.error is not None
+        else None
+    )
+    return FacadeVerifyResultResp(
+        accepted=resp.accepted,
+        usage=FacadeUsage(
+            input_tokens=resp.usage.input_tokens,
+            output_tokens=resp.usage.output_tokens,
+        ),
+        error=error,
+    )
 
 
 def translate_write_flow_error(exc: WriteFlowError) -> FacadeTaskNotFoundError | FacadeWriteError:

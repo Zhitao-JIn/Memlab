@@ -1,32 +1,85 @@
 @startuml system-dataflow
-' 对象清单（与 system.flow.puml 一致）
+' 对象清单
 '   Host: 系统级; 范围: 宿主或验证方，调用 build_memory 与 MemoryFacadeProtocol
-'   Assembly: 装配级; 范围: build_memory 唯一装配函数（config/runtime/settings.json 与 prompts）
-'   HostAdapter: 入口适配层; 范围: HostFacade（校验与错误/信封映射，预留方法抛 FacadeNotImplementedError）
+'   Assembly: 装配级; 范围: build_memory 唯一装配函数（共享根锁、配置与三份提示词加载器）
+'   HostAdapter: 入口适配层; 范围: HostFacade（校验与错误/信封映射，仅 query 抛 FacadeNotImplementedError）
 '   Orchestrator: 编排层; 范围: ObservedWriteFlow + WriteFlow + ObservationLedger
-'   OutboundAdapters: 出站适配层; 范围: ObservedTranscriptTool / TranscriptTool 与 ObservedStateUpdateTool / StateUpdateTool
-'   BusinessStorageAndRunner: 业务模块; 范围: JsonlTranscriptStore、ScopedMemoryTool、LlmRunnerProtocol
-title memlab 系统入口数据流（MEM-24）
+'   OutboundAdapters: 出站适配层; 范围: TranscriptTool、NoteWriteTool、IndexUpdateTool、StateUpdateTool
+'   BusinessStorageAndRunner: 业务模块; 范围: JsonlTranscriptStore、ScopedMemoryTool/IndexScopedMemoryTool、LlmRunnerProtocol
+title memlab 系统级数据流（MEM-25）
 skinparam defaultFontName "Microsoft YaHei"
 skinparam shadowing false
-left to right direction
 
-rectangle "Host\n[系统级]" as Host
-rectangle "Assembly\n[装配级]\nsettings.json + prompts" as Assembly
-rectangle "HostAdapter\n[入口适配层]\nHostFacade" as HostAdapter
-rectangle "Orchestrator\n[编排层]\nWriteFlow + 脱敏观测账本" as Orchestrator
-rectangle "OutboundAdapters\n[出站适配层]\nTranscriptTool + StateUpdateTool" as OutboundAdapters
-rectangle "BusinessStorageAndRunner\n[业务模块]\nStore + ScopedMemoryTool + Runner" as Business
+participant Host
+participant Assembly
+participant HostAdapter
+participant Orchestrator
+participant OutboundAdapters
+participant BusinessStorageAndRunner
 
-Host --> Assembly : "data_root, model | runner"
-Assembly --> Host : "MemoryFacadeProtocol\n失败: ValueError | AssemblyError"
-Host --> HostAdapter : "WriteTaskReq | WriteDetailReq\n(或预留 Req 触发 FacadeNotImplementedError)"
-HostAdapter --> Host : "WriteTaskResp | WriteDetailResp\n失败: FacadeInvalidFieldError |\nFacadeTaskNotFoundError | FacadeWriteError"
-HostAdapter --> Orchestrator : "adapters/host 信封\nWriteTaskReq | WriteDetailReq"
-Orchestrator --> HostAdapter : "WriteTaskResp(task_id, Usage, state_error?) |\nWriteDetailResp | WriteFlowError"
-Orchestrator --> OutboundAdapters : "AppendTaskReq / AppendDetailReq / SnapshotReq /\nUpdateStateReq(new_trace, transcript, prompt_loader 产出的提示词)"
-OutboundAdapters --> Orchestrator : "AppendTaskResp / AppendDetailResp / SnapshotResp /\nUpdateStateResp(Usage) | 具名适配器错误(含 Usage)"
-Orchestrator --> Orchestrator : "observability.jsonl\n裁剪: 仅强类型白名单摘要(ObservationSummary)\n提示词加载失败短路返回 ZERO_USAGE + STATE_UPDATE_FAILED\n软预算: 32000 in / 8000 out 只告警"
-OutboundAdapters --> Business : "TranscriptEvent / MemoryScope(STATE读写, 视图只读) /\nScopedMemoryTool + 用户路径消息"
-Business --> OutboundAdapters : "<data_root>/transcript/<task_id>.jsonl\n<data_root>/state.md (# 当前任务 <task_id>)\nRunnerOutput / RunnerError(Usage)"
+Host -> Assembly : build_memory(data_root, model/runner)
+Assembly --> Host : MemoryFacadeProtocol 或 ValueError / AssemblyError
+
+alt write_task / write_detail
+  Host -> HostAdapter : WriteTaskReq / WriteDetailReq
+  HostAdapter -> Orchestrator : 内部 WriteTaskReq / WriteDetailReq
+  Orchestrator -> OutboundAdapters : AppendTaskReq / AppendDetailReq (及 write_task 的 SnapshotReq / UpdateStateReq)
+  OutboundAdapters -> BusinessStorageAndRunner : JsonlTranscriptStore / ScopedMemoryTool + Runner
+  BusinessStorageAndRunner --> OutboundAdapters : 事件 / RunnerOutput(usage) 或错误
+  OutboundAdapters --> Orchestrator : 对应 Resp 或具名错误
+  Orchestrator --> HostAdapter : WriteTaskResp / WriteDetailResp 或 WriteFlowError
+  HostAdapter --> Host : 公开 WriteTaskResp / WriteDetailResp 或 FacadeError
+else write_result / verify_result
+  Host -> HostAdapter : WriteResultReq / VerifyResultReq
+  HostAdapter -> Orchestrator : 内部 WriteResultReq / VerifyResultReq
+  Orchestrator -> OutboundAdapters : AppendResultReq(task_id)
+  OutboundAdapters -> BusinessStorageAndRunner : append(TranscriptEvent kind="result")
+  BusinessStorageAndRunner --> OutboundAdapters : persisted event(event_id, seq, scope) 或错误
+  OutboundAdapters --> Orchestrator : AppendResultResp(scope, record) 或 TranscriptReferenceError/AppendError
+
+  Orchestrator -> OutboundAdapters : ListTaskRecordsReq(task_id, through_seq=result_seq)
+  OutboundAdapters -> BusinessStorageAndRunner : list_by_task(task_id)
+  alt 轨迹读取失败
+    BusinessStorageAndRunner --> OutboundAdapters : TranscriptTaskNotFoundError / TranscriptStoreError
+    OutboundAdapters --> Orchestrator : TranscriptTaskReadError
+    Orchestrator --> HostAdapter : WriteResultResp / VerifyResultResp(accepted=True, ZERO_USAGE, NOTE_WRITE_FAILED)
+    HostAdapter --> Host : 公开 Resp(NOTE_WRITE_FAILED)
+  else 轨迹读取成功
+    BusinessStorageAndRunner --> OutboundAdapters : list[TranscriptEvent]
+    OutboundAdapters --> Orchestrator : ListTaskRecordsResp(records: seq <= result_seq 升序)
+
+    Orchestrator -> OutboundAdapters : WriteNoteReq(task_id, result_seq, result_source, new_trace)
+    OutboundAdapters -> BusinessStorageAndRunner : ScopedMemoryTool(写 /memories/notes/<task_id>.md) + Runner
+    BusinessStorageAndRunner --> OutboundAdapters : RunnerOutput(usage) / RunnerError(usage)
+    OutboundAdapters --> Orchestrator : WriteNoteResp(usage) 或 NoteWriteError(usage)
+
+    Orchestrator -> OutboundAdapters : UpdateIndexReq(task_id, result_seq)
+    OutboundAdapters -> BusinessStorageAndRunner : IndexScopedMemoryTool(写 /memories/index.md) + Runner
+    BusinessStorageAndRunner --> OutboundAdapters : RunnerOutput(usage) / RunnerError(usage)
+    OutboundAdapters --> Orchestrator : UpdateIndexResp(usage) 或 IndexUpdateError(usage)
+
+    alt write_result
+      Orchestrator -> OutboundAdapters : SnapshotReq()
+      OutboundAdapters -> BusinessStorageAndRunner : snapshot()
+      alt 快照失败
+        BusinessStorageAndRunner --> OutboundAdapters : TranscriptStoreError
+        OutboundAdapters --> Orchestrator : TranscriptSnapshotError
+        Orchestrator --> HostAdapter : WriteResultResp(accepted=True, 累计 Usage, STATE_UPDATE_FAILED)
+        HostAdapter --> Host : 公开 WriteResultResp(FacadeUsage, STATE_UPDATE_FAILED)
+      else 快照成功
+        BusinessStorageAndRunner --> OutboundAdapters : tuple[TranscriptEvent]
+        OutboundAdapters --> Orchestrator : SnapshotResp(records)
+        Orchestrator -> OutboundAdapters : UpdateStateReq(task_id, scope, system_prompt, new_trace, transcript, require_write=True, result_seq)
+        OutboundAdapters -> BusinessStorageAndRunner : ScopedMemoryTool(写 /memories/state.md) + Runner
+        BusinessStorageAndRunner --> OutboundAdapters : RunnerOutput(usage) 或 RunnerError(usage)
+        OutboundAdapters --> Orchestrator : UpdateStateResp(usage) 或 StateUpdateError(usage)
+        Orchestrator --> HostAdapter : WriteResultResp(accepted=True, 累计 Usage, 可选错误)
+        HostAdapter --> Host : 公开 WriteResultResp(FacadeUsage, 可选 FacadeFailure)
+      end
+    else verify_result
+      Orchestrator --> HostAdapter : VerifyResultResp(accepted=True, 累计 Usage, 可选错误)
+      HostAdapter --> Host : 公开 VerifyResultResp(FacadeUsage, 可选 FacadeFailure)
+    end
+  end
+end
 @enduml

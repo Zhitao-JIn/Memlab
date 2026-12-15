@@ -30,6 +30,16 @@ def main() -> int:
                 item.version,
                 item.actual_sha256,
             )
+        elif item.status == "external_unverified":
+            logger.info(
+                "prompt_registry_external name=%s owner=%s version=%s external_id=%s "
+                "reference_sha256=%s status=external_unverified",
+                item.name,
+                item.owner,
+                item.version,
+                item.external_id,
+                item.expected_sha256,
+            )
         else:
             logger.warning(
                 "prompt_registry_changed name=%s owner=%s version=%s expected=%s actual=%s",

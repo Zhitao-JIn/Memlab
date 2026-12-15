@@ -1,27 +1,40 @@
 @startuml write-dataflow
-' 对象清单（与 write.flow.puml 一致）
-'   HostAdapter: 入口适配层; 范围: 调用 WriteFlowProtocol
+' 对象清单
+'   HostAdapter: 入口适配层; 范围: 调用 WriteFlowProtocol 并接收内部 Resp 或 WriteFlowError
 '   ObservedWriteFlow: 编排观测包装; 范围: 建立独立 call_id 与 call_usage 上下文，写入口观测记录
-'   WriteFlow: 编排层主流程; 范围: 写任务串行锁、调用顺序、提示词加载与短路分支
+'   WriteFlow: 编排层主流程; 范围: 共享写锁、调用顺序、提示词加载、用量累计与短路分支
 '   TranscriptPort: 出站接口; 范围: ObservedTranscriptTool -> TranscriptProtocol
-'   StateUpdatePort: 出站接口; 范围: ObservedStateUpdateTool -> StateUpdateProtocol（含终态用量累计与软预算检查）
-title 编排层写任务与写细节数据流
+'   NoteWritePort: 出站接口; 范围: ObservedNoteWriteTool -> NoteWriteProtocol
+'   IndexUpdatePort: 出站接口; 范围: ObservedIndexUpdateTool -> IndexUpdateProtocol
+'   StateUpdatePort: 出站接口; 范围: ObservedStateUpdateTool -> StateUpdateProtocol
+title 编排层写结果与补验证数据流
 skinparam defaultFontName "Microsoft YaHei"
 skinparam shadowing false
-left to right direction
 
-rectangle "HostAdapter\n[入口适配层]" as HostAdapter
-rectangle "ObservedWriteFlow\n[观测包装]\n<data_root>/observability.jsonl" as ObservedWriteFlow
-rectangle "WriteFlow\n[编排主流程]\ntask_lock + prompt_loader" as WriteFlow
-rectangle "TranscriptPort\n[出站接口]\nObservedTranscriptTool" as TranscriptPort
-rectangle "StateUpdatePort\n[出站接口]\nObservedStateUpdateTool" as StateUpdatePort
+participant HostAdapter
+participant ObservedWriteFlow
+participant WriteFlow
+participant TranscriptPort
+participant NoteWritePort
+participant IndexUpdatePort
+participant StateUpdatePort
 
-HostAdapter --> ObservedWriteFlow : "WriteTaskReq | WriteDetailReq"
-ObservedWriteFlow --> WriteFlow : "透传入口信封\n裁剪: 账本仅记强类型白名单摘要(ObservationSummary)"
-WriteFlow --> TranscriptPort : "AppendTaskReq | AppendDetailReq | SnapshotReq"
-TranscriptPort --> WriteFlow : "AppendTaskResp(task_id, ViewRecord) |\nAppendDetailResp | SnapshotResp(ViewRecord[]) |\nTranscriptAdapterError"
-WriteFlow --> StateUpdatePort : "UpdateStateReq(task_id, scope, prompt,\nnew_trace=(task_record,), transcript=snapshot)"
-StateUpdatePort --> WriteFlow : "UpdateStateResp(Usage) |\nStateUpdateError(code, Usage)\n裁剪: 终态累计 Usage，超 32000 in / 8000 out 仅告警"
-WriteFlow --> ObservedWriteFlow : "WriteTaskResp(task_id, Usage, state_error?) |\nWriteDetailResp | WriteFlowError"
-ObservedWriteFlow --> HostAdapter : "透传响应或异常"
+HostAdapter -> ObservedWriteFlow : WriteResultReq / VerifyResultReq
+ObservedWriteFlow -> WriteFlow : WriteResultReq / VerifyResultReq (独立 call_scope)
+WriteFlow -> TranscriptPort : AppendResultReq(task_id, estimated/verified 字段)
+TranscriptPort --> WriteFlow : AppendResultResp(event_id, scope, record) 或 TranscriptAdapterError
+WriteFlow -> TranscriptPort : ListTaskRecordsReq(task_id, through_seq=result_seq)
+TranscriptPort --> WriteFlow : ListTaskRecordsResp(seq <= result_seq) 或 TranscriptTaskReadError
+WriteFlow -> NoteWritePort : WriteNoteReq(task_id, result_seq, result_source, system_prompt, new_trace)
+NoteWritePort --> WriteFlow : WriteNoteResp(usage) 或 NoteWriteError(usage)
+WriteFlow -> IndexUpdatePort : UpdateIndexReq(task_id, result_seq, system_prompt)
+IndexUpdatePort --> WriteFlow : UpdateIndexResp(usage) 或 IndexUpdateError(usage)
+opt write_result
+  WriteFlow -> TranscriptPort : SnapshotReq()
+  TranscriptPort --> WriteFlow : SnapshotResp(records) 或 TranscriptSnapshotError
+  WriteFlow -> StateUpdatePort : UpdateStateReq(task_id, scope, system_prompt, new_trace, transcript, require_write=True, result_seq)
+  StateUpdatePort --> WriteFlow : UpdateStateResp(usage) 或 StateUpdateError(usage)
+end
+WriteFlow --> ObservedWriteFlow : WriteResultResp / VerifyResultResp(accepted=True, total_usage, error) 或 WriteFlowError
+ObservedWriteFlow --> HostAdapter : 内部 Resp 或 WriteFlowError
 @enduml

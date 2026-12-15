@@ -1,0 +1,24 @@
+@startuml index-update-dataflow
+' 对象清单
+'   Orchestrator: 编排层; 范围: 传入 UpdateIndexReq 并接收 UpdateIndexResp 或 IndexUpdateError
+'   IndexUpdateTool: 出站适配器; 范围: 预检原索引、构造 IndexScopedMemoryTool 并校验产物
+'   IndexMemoryTool: 受控记忆工具; 范围: 仅读 notes/index，仅放行 /memories/index.md 的合法创建/追加/原位替换
+'   Runner: 模型运行器; 范围: LlmRunnerProtocol
+title adapters/index_update 数据流
+skinparam defaultFontName "Microsoft YaHei"
+skinparam shadowing false
+
+participant Orchestrator
+participant IndexUpdateTool
+participant IndexMemoryTool
+participant Runner
+
+Orchestrator -> IndexUpdateTool : UpdateIndexReq(task_id, result_seq, system_prompt)
+IndexUpdateTool -> IndexMemoryTool : 预检 /memories/index.md + 构造 IndexScopedMemoryTool(target_task_id, target_seq, baseline_entries)
+IndexMemoryTool --> IndexUpdateTool : 基线条目或 MemoryToolError/ValueError -> IndexToolError(ZERO_USAGE)
+IndexUpdateTool -> Runner : system_prompt, user_message(task_id, result_seq), memory_tool
+Runner --> IndexUpdateTool : RunnerOutput(usage) 或 RunnerError(usage) -> IndexRunnerError(usage)
+IndexUpdateTool -> IndexMemoryTool : has_written + view(/memories/index.md)
+IndexMemoryTool --> IndexUpdateTool : 写入状态与更新后条目 (校验唯一性与其余条目保留)
+IndexUpdateTool --> Orchestrator : UpdateIndexResp(usage) 或 IndexOutputError(usage)
+@enduml

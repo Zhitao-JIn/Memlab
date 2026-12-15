@@ -9,7 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from memlab.adapters.host import WriteDetailReq, WriteTaskReq
+from memlab.adapters.host import WriteDetailReq, WriteResultReq, WriteTaskReq
+from memlab.adapters.index_update.mock import MockIndexUpdateTool
+from memlab.adapters.note_write.mock import MockNoteWriteTool
 from memlab.adapters.state_update import StateRunnerError
 from memlab.adapters.state_update.mock import MockStateUpdateTool
 from memlab.adapters.transcript.mock import MockTranscriptTool
@@ -18,6 +20,8 @@ from memlab.orchestrator.observability import (
     EnvelopeObserver,
     ObservationLedger,
     ObservationRecord,
+    ObservedIndexUpdateTool,
+    ObservedNoteWriteTool,
     ObservedStateUpdateTool,
     ObservedTranscriptTool,
     ObservedWriteFlow,
@@ -32,6 +36,8 @@ def _build_observed_flow(
     input_budget: int = 100,
     output_budget: int = 50,
     state_tool: MockStateUpdateTool | None = None,
+    note_tool: MockNoteWriteTool | None = None,
+    index_tool: MockIndexUpdateTool | None = None,
 ) -> ObservedWriteFlow:
     ledger = ObservationLedger(ledger_path)
     observer = EnvelopeObserver(
@@ -40,8 +46,19 @@ def _build_observed_flow(
     )
     t_tool = ObservedTranscriptTool(MockTranscriptTool(), observer)
     s_tool = ObservedStateUpdateTool(state_tool or MockStateUpdateTool(), observer)
+    n_tool = ObservedNoteWriteTool(note_tool or MockNoteWriteTool(), observer)
+    i_tool = ObservedIndexUpdateTool(index_tool or MockIndexUpdateTool(), observer)
     return ObservedWriteFlow(
-        WriteFlow(t_tool, s_tool, lambda: "SECRET_SYSTEM_PROMPT", threading.Lock()),
+        WriteFlow(
+            t_tool,
+            s_tool,
+            n_tool,
+            i_tool,
+            lambda: "SECRET_SYSTEM_PROMPT",
+            lambda: "SECRET_NOTE_PROMPT",
+            lambda: "SECRET_INDEX_PROMPT",
+            threading.Lock(),
+        ),
         observer,
     )
 
@@ -148,3 +165,40 @@ def test_observation_ledger_write_failure_warns_without_failing_business_call(
     assert any(
         rec.getMessage().startswith("observability_ledger_write_failed") for rec in caplog.records
     )
+
+
+def test_observation_counts_write_result_usage_once_per_model_step(tmp_path: Path) -> None:
+    """验证 write_result 三步模型用量在终态各计入一次、不重复累加。"""
+    ledger_path = tmp_path / "observability.jsonl"
+    flow = _build_observed_flow(
+        ledger_path,
+        input_budget=1000,
+        output_budget=1000,
+        note_tool=MockNoteWriteTool(usage=Usage(input_tokens=20, output_tokens=5)),
+        index_tool=MockIndexUpdateTool(usage=Usage(input_tokens=15, output_tokens=3)),
+        state_tool=MockStateUpdateTool(usage=Usage(input_tokens=10, output_tokens=2)),
+    )
+    task_resp = flow.write_task(WriteTaskReq(text="goal", scope="s/1"))
+    res_resp = flow.write_result(
+        WriteResultReq(
+            task_id=task_resp.task_id,
+            estimated_result="success",
+            estimated_reason="SECRET_REASON_TEXT",
+        )
+    )
+    assert res_resp.usage == Usage(input_tokens=45, output_tokens=10)
+    raw_text = ledger_path.read_text(encoding="utf-8")
+    assert "SECRET_REASON_TEXT" not in raw_text
+    assert "SECRET_NOTE_PROMPT" not in raw_text
+    assert "SECRET_INDEX_PROMPT" not in raw_text
+
+    records = [
+        ObservationRecord.model_validate_json(line)
+        for line in raw_text.splitlines()
+        if line.strip()
+    ]
+    write_result_responses = [
+        rec for rec in records if rec.envelope_name == "WriteResultResp" and rec.phase == "response"
+    ]
+    assert len(write_result_responses) == 1
+    assert write_result_responses[0].call_usage == Usage(input_tokens=45, output_tokens=10)

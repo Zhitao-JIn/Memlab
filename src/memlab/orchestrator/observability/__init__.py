@@ -10,6 +10,8 @@ from memlab.orchestrator.observability.schemas import (
 )
 from memlab.orchestrator.observability.summaries import summarize_envelope
 from memlab.orchestrator.observability.wrappers import (
+    ObservedIndexUpdateTool,
+    ObservedNoteWriteTool,
     ObservedStateUpdateTool,
     ObservedTranscriptTool,
     ObservedWriteFlow,
@@ -21,6 +23,8 @@ __all__ = [
     "ObservationPhase",
     "ObservationRecord",
     "ObservationSummary",
+    "ObservedIndexUpdateTool",
+    "ObservedNoteWriteTool",
     "ObservedStateUpdateTool",
     "ObservedTranscriptTool",
     "ObservedWriteFlow",
