@@ -1,0 +1,47 @@
+@startuml state-update-adapter-flow
+' 对象清单
+'   Orchestrator: 编排层; 范围: 调用 StateUpdateProtocol
+'   StateUpdateTool: 出站适配器; 范围: 构造限定权限 ScopedMemoryTool、调用 runner 并校验 state.md
+'   MemoryTool: 业务工具; 范围: ScopedMemoryTool（STATE 读写, NEW_TRACE/TRANSCRIPT 只读）
+'   LlmRunner: 模型循环; 范围: LlmRunnerProtocol（真实 AnthropicToolRunner 或 FakeLlmRunner）
+title adapters/state_update 出站适配流程
+skinparam defaultFontName "Microsoft YaHei"
+skinparam shadowing false
+
+|Orchestrator|
+|StateUpdateTool|
+|MemoryTool|
+|LlmRunner|
+
+|Orchestrator|
+start
+:传入 UpdateStateReq;
+|StateUpdateTool|
+:构造 MemoryScope(读写 STATE, 只读 NEW_TRACE/TRANSCRIPT);
+|MemoryTool|
+:初始化 ScopedMemoryTool;
+if (初始化成功?) then (否)
+  |StateUpdateTool|
+  :抛出 StateToolError(ZERO_USAGE);
+  stop
+endif
+|StateUpdateTool|
+:构造仅含 UUID/scope/逻辑路径的用户消息;
+|LlmRunner|
+:run(system_prompt, user_message, memory_tool);
+if (runner 正常结束?) then (否)
+  |StateUpdateTool|
+  :翻译为 StateRunnerError(保留下游 code 与 Usage);
+  stop
+endif
+|StateUpdateTool|
+|MemoryTool|
+:view(/memories/state.md);
+|StateUpdateTool|
+if (首行为 '# 当前任务 <task_id>' 且正文非空?) then (是)
+  :返回 UpdateStateResp(Usage);
+else (否)
+  :抛出 StateOutputError(保留已消耗 Usage);
+endif
+stop
+@enduml

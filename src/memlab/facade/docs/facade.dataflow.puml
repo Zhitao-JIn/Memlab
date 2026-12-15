@@ -46,7 +46,7 @@ rectangle "facade (MemoryFacadeProtocol)\n[边界级]\n(frozen=True, extra='forb
 
 Host --> Facade : "WriteResultReq\n(task_id: UUID, estimated_result,\nestimated_reason, occurred_at?,\nmetadata, payload_json)\n禁 scope/验证字段/event_id/seq/kind"
 Facade --> Host : "WriteResultResp\n(accepted=True, usage: FacadeUsage,\nerror?: NOTE_WRITE_FAILED |\nINDEX_UPDATE_FAILED | STATE_UPDATE_FAILED)"
-Facade ..> Host : "write_result:\nFacadeInvalidFieldError /\nFacadeTaskNotFoundError /\nFacadeWriteError"
+Facade ..> Host : "write_result:\nFacadeInvalidFieldError /\nFacadeTaskNotFoundError /\nFacadeWriteError / FacadeNotImplementedError"
 @enduml
 
 @startuml facade-dataflow-verify-result
@@ -63,7 +63,7 @@ rectangle "facade (MemoryFacadeProtocol)\n[边界级]\n(frozen=True, extra='forb
 
 Verifier --> Facade : "VerifyResultReq\n(task_id: UUID, verified_result,\nverified_reason, verifier,\noccurred_at?, metadata, payload_json)\n禁 scope/估计字段/event_id/seq/kind"
 Facade --> Verifier : "VerifyResultResp\n(accepted=True, usage: FacadeUsage,\nerror?: NOTE_WRITE_FAILED | INDEX_UPDATE_FAILED)"
-Facade ..> Verifier : "verify_result:\nFacadeInvalidFieldError /\nFacadeTaskNotFoundError /\nFacadeWriteError"
+Facade ..> Verifier : "verify_result:\nFacadeInvalidFieldError /\nFacadeTaskNotFoundError /\nFacadeWriteError / FacadeNotImplementedError"
 @enduml
 
 @startuml facade-dataflow-query
@@ -80,5 +80,5 @@ rectangle "facade (MemoryFacadeProtocol)\n[边界级]\n(frozen=True, extra='forb
 
 Host --> Facade : "QueryReq\n(context: 非空字符串)\n只读, 禁额外字段"
 Facade --> Host : "QueryResp\n(answer, usage: FacadeUsage,\nerror?: QUERY_FAILED)\n有 error 时 answer 必为 ''"
-Facade ..> Host : "query:\nFacadeInvalidFieldError"
+Facade ..> Host : "query:\nFacadeInvalidFieldError /\nFacadeNotImplementedError"
 @enduml

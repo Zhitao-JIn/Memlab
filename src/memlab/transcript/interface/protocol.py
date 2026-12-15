@@ -42,3 +42,21 @@ class TranscriptStoreProtocol(Protocol):
             task_id 为非空字符串。
         """
         ...
+
+
+class TranscriptSnapshotStoreProtocol(TranscriptStoreProtocol, Protocol):
+    """支持整库只读快照的原始轨迹存储协议。"""
+
+    def snapshot(self) -> tuple[TranscriptEvent, ...]:
+        """在存储一致性保护下返回当前全库已写入记录的只读快照。
+
+        承诺:
+            枚举存储中全部有效任务记录，按任务 UUID 字典序及任务内 seq 升序返回
+            不可变 TranscriptEvent 元组；空库返回空元组。
+        失败:
+            枚举目录失败、遇到非法候选对象、文件损坏、含半行或 I/O 读取失败时抛出
+            TranscriptStoreError，不交付残缺快照。
+        前置:
+            存储实例已正常初始化。
+        """
+        ...

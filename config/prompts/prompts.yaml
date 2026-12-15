@@ -1,0 +1,10 @@
+{
+  "prompts": {
+    "update_state": {
+      "owner": "orchestrator",
+      "path": "src/memlab/orchestrator/prompts/update_state.txt",
+      "version": "1.0.0",
+      "sha256": "6c9dcdd60215ae9ef9b925d64fcc89fecb7b637bf114e54c28867e4bc5136ccc"
+    }
+  }
+}

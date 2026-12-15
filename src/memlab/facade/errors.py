@@ -125,3 +125,32 @@ class FacadeWriteError(FacadeError):
         assert self.code == "FACADE_WRITE_ERROR" and self.message == message, (
             "FacadeWriteError postcondition: code and message must match inputs"
         )
+
+
+class FacadeNotImplementedError(FacadeError):
+    """当前装配实现尚未开放的门面方法被调用时抛出的错误。"""
+
+    def __init__(self, operation: str) -> None:
+        """初始化门面方法未实现错误。
+
+        承诺:
+            构造错误码为 FACADE_NOT_IMPLEMENTED 的异常实例并记录方法名 operation。
+        失败:
+            operation 非非空白字符串时触发 AssertionError。
+        前置:
+            operation 为非空白字符串（如 'write_result'、'verify_result'、'query'）。
+
+        参数:
+            operation: 被调用的未实现门面方法名称。
+        """
+        assert isinstance(operation, str) and operation.strip(), (
+            "operation must be a non-empty string"
+        )
+        super().__init__(
+            f"Facade operation '{operation}' is not implemented",
+            code="FACADE_NOT_IMPLEMENTED",
+        )
+        self.operation = operation
+        assert self.code == "FACADE_NOT_IMPLEMENTED" and self.operation == operation, (
+            "FacadeNotImplementedError postcondition: code and operation must match inputs"
+        )

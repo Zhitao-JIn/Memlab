@@ -1,0 +1,10 @@
+{
+  "runner": {
+    "max_tokens": 16000,
+    "max_iterations": 20
+  },
+  "observability": {
+    "input_token_budget": 32000,
+    "output_token_budget": 8000
+  }
+}

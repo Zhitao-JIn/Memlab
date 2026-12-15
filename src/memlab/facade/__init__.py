@@ -9,6 +9,7 @@ if TYPE_CHECKING:
     from memlab.facade.errors import (
         FacadeError,
         FacadeInvalidFieldError,
+        FacadeNotImplementedError,
         FacadeTaskNotFoundError,
         FacadeWriteError,
     )
@@ -18,6 +19,7 @@ if TYPE_CHECKING:
 __all__ = [
     "FacadeError",
     "FacadeInvalidFieldError",
+    "FacadeNotImplementedError",
     "FacadeTaskNotFoundError",
     "FacadeWriteError",
 ]

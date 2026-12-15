@@ -1,0 +1,19 @@
+@startuml host-adapter-dataflow
+' 对象清单（与 host.flow.puml 一致）
+'   Caller: 宿主或验证方; 范围: 传入 facade.schemas 请求调用 MemoryFacadeProtocol
+'   HostFacade: 入口适配器; 范围: 边界校验、请求/响应转换、错误翻译与预留方法拦截
+'   WriteFlowPort: 编排协议; 范围: WriteFlowProtocol（write_task / write_detail）
+title adapters/host 入口适配数据流
+skinparam defaultFontName "Microsoft YaHei"
+skinparam shadowing false
+left to right direction
+
+rectangle "Caller\n[宿主/验证方]" as Caller
+rectangle "HostFacade\n[入口适配器]\nMemoryFacadeProtocol" as HostFacade
+rectangle "WriteFlowPort\n[编排协议]\nWriteFlowProtocol" as WriteFlowPort
+
+Caller --> HostFacade : "facade.schemas Req\n(WriteTaskReq / WriteDetailReq /\nWriteResultReq / VerifyResultReq / QueryReq)"
+HostFacade --> WriteFlowPort : "adapters/host.schemas\nWriteTaskReq | WriteDetailReq\n(仅边界校验通过后转发)"
+WriteFlowPort --> HostFacade : "WriteTaskResp(Usage, state_error?) |\nWriteDetailResp | WriteFlowError"
+HostFacade --> Caller : "facade.schemas Resp\n错误: FacadeInvalidFieldError | FacadeTaskNotFoundError |\nFacadeWriteError | FacadeNotImplementedError"
+@enduml

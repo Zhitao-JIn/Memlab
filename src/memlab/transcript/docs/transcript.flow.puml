@@ -91,7 +91,7 @@ elseif (append)
       :捕获 TranscriptStoreError;
     endif
   endif
-else (list_by_task)
+elseif (list_by_task)
   |Caller|
   :传入 task_id;
   |TranscriptStore|
@@ -112,6 +112,23 @@ else (list_by_task)
     :返回 list[TranscriptEvent];
     |Caller|
     :接收 list[TranscriptEvent];
+  endif
+else (snapshot)
+  |Caller|
+  :调用 snapshot();
+  |TranscriptStore|
+  :获取进程内锁;
+  :枚举直接子级规范 <uuid>.jsonl;
+  if (全部候选对象与任务文件校验通过?) then (是)
+    :按任务 UUID 字典序及 seq 升序返回 tuple[TranscriptEvent, ...];
+    |Caller|
+    :接收全库只读快照;
+  else (否)
+    |TranscriptStore|
+    :记录失败诊断日志;
+    :抛出 TranscriptStoreError（不交付残缺快照）;
+    |Caller|
+    :捕获 TranscriptStoreError;
   endif
 endif
 stop

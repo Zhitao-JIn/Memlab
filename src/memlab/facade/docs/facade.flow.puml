@@ -124,7 +124,7 @@ endif
 ' 对象清单
 '   宿主 (Host Agent): 系统级; 范围: 发起 write_result 调用
 '   facade (MemoryFacadeProtocol): 边界级; 范围: 入参校验、公开异常抛出、部分成功与只读查询响应返回
-title write_result 独立边界流程\n依据 06 / 07 设计记录与 facade.md v1.0.0
+title write_result 独立边界流程\n依据 06 / 07 设计记录与 facade.md v1.1.0（当前阶段未实现方法抛 FacadeNotImplementedError）
 skinparam defaultFontName "Microsoft YaHei"
 skinparam shadowing false
 
@@ -142,6 +142,13 @@ else (是)
 endif
 
 |facade (MemoryFacadeProtocol)|
+if (当前阶段已实现?) then (否)
+  :立即抛出 FacadeNotImplementedError(operation="write_result");
+  |宿主 (Host Agent)|
+  :接收 FacadeNotImplementedError;
+  stop
+else (是)
+endif
 if (方法边界字段合法?) then (否)
   :抛出 FacadeInvalidFieldError;
   |宿主 (Host Agent)|
@@ -205,7 +212,7 @@ endif
 ' 对象清单
 '   验证方 (Verifier): 系统级; 范围: dreaming / 用户 / 机械判断, 发起 verify_result 调用
 '   facade (MemoryFacadeProtocol): 边界级; 范围: 入参校验、公开异常抛出、部分成功与只读查询响应返回
-title verify_result 独立边界流程\n依据 06 / 07 设计记录与 facade.md v1.0.0
+title verify_result 独立边界流程\n依据 06 / 07 设计记录与 facade.md v1.1.0（当前阶段未实现方法抛 FacadeNotImplementedError）
 skinparam defaultFontName "Microsoft YaHei"
 skinparam shadowing false
 
@@ -223,6 +230,13 @@ else (是)
 endif
 
 |facade (MemoryFacadeProtocol)|
+if (当前阶段已实现?) then (否)
+  :立即抛出 FacadeNotImplementedError(operation="verify_result");
+  |验证方 (Verifier)|
+  :接收 FacadeNotImplementedError;
+  stop
+else (是)
+endif
 if (方法边界字段合法?) then (否)
   :抛出 FacadeInvalidFieldError;
   |验证方 (Verifier)|
@@ -277,7 +291,7 @@ endif
 ' 对象清单
 '   宿主 (Host Agent): 系统级; 范围: 发起 query 调用
 '   facade (MemoryFacadeProtocol): 边界级; 范围: 入参校验、公开异常抛出、部分成功与只读查询响应返回
-title query 独立边界流程\n依据 06 / 07 设计记录与 facade.md v1.0.0
+title query 独立边界流程\n依据 06 / 07 设计记录与 facade.md v1.1.0（当前阶段未实现方法抛 FacadeNotImplementedError）
 skinparam defaultFontName "Microsoft YaHei"
 skinparam shadowing false
 
@@ -295,6 +309,13 @@ else (是)
 endif
 
 |facade (MemoryFacadeProtocol)|
+if (当前阶段已实现?) then (否)
+  :立即抛出 FacadeNotImplementedError(operation="query");
+  |宿主 (Host Agent)|
+  :接收 FacadeNotImplementedError;
+  stop
+else (是)
+endif
 if (方法边界字段合法?) then (否)
   :抛出 FacadeInvalidFieldError;
   |宿主 (Host Agent)|

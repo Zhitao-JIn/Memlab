@@ -1,7 +1,11 @@
-版本：v4.0.0
-摘要：transcript 模块 4.0 契约：迁移模型导出路径至 schemas、TranscriptStoreError 独立继承 Exception、用 JsonlTranscriptStore 替换 SqliteTranscriptStore 并明确单进程写入前提。
+版本：v4.1.0
+摘要：transcript 模块 4.1 契约：在 v4.0.0 基础上新增 TranscriptSnapshotStoreProtocol 与 JsonlTranscriptStore.snapshot() 一致性全库只读快照接口。
 
 # transcript 模块 spec
+
+## 变更说明（v4.0.0 -> v4.1.0）
+- **向后兼容新增**：`memlab.transcript.interface` 新增 `TranscriptSnapshotStoreProtocol(TranscriptStoreProtocol, Protocol)`，新增 `snapshot() -> tuple[TranscriptEvent, ...]`。
+- **实现扩展**：`JsonlTranscriptStore` 在既有根锁内枚举直接子级中命名为规范 `<uuid>.jsonl` 的候选项，按任务 UUID 字典序及任务内 `seq` 升序返回一致性只读快照；空库返回空元组；遇到非法候选对象、损坏文件或 I/O 失败统一抛出 `TranscriptStoreError`，不交付残缺快照。
 
 ## 变更说明（v3.0.0 -> v4.0.0）
 - **不兼容路径迁移**：`memlab.transcript.schema` 迁移至 `memlab.transcript.schemas`。
@@ -13,7 +17,7 @@
 
 ### 1. 导出路径
 - `memlab.transcript.schemas`：`MetadataPair`、`TranscriptEvent`
-- `memlab.transcript.interface`：`TranscriptStoreProtocol`
+- `memlab.transcript.interface`：`TranscriptStoreProtocol`、`TranscriptSnapshotStoreProtocol`
 - `memlab.transcript`（根出口懒加载）：`JsonlTranscriptStore`、`TranscriptStoreError`、`TranscriptTaskNotFoundError`、`TranscriptScopeMismatchError`
 - 隔离约束：单独导入 `memlab.transcript.interface` 或 `memlab.transcript.schemas` 时，`memlab.transcript.jsonl_store`、`memlab.transcript.jsonl_records` 与 `memlab.transcript.errors` 不得进入 `sys.modules`。
 

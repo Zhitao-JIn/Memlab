@@ -1,0 +1,97 @@
+@startuml write-flow
+' 对象清单
+'   HostAdapter: 入口适配层; 范围: 调用 WriteFlowProtocol
+'   ObservedWriteFlow: 编排观测包装; 范围: 建立独立 call_id 与 call_usage 上下文，写入口观测记录
+'   WriteFlow: 编排层主流程; 范围: 写任务串行锁、调用顺序、提示词加载与短路分支
+'   TranscriptPort: 出站接口; 范围: ObservedTranscriptTool -> TranscriptProtocol
+'   StateUpdatePort: 出站接口; 范围: ObservedStateUpdateTool -> StateUpdateProtocol（含终态用量累计与软预算检查）
+title 编排层写任务与写细节流程
+skinparam defaultFontName "Microsoft YaHei"
+skinparam shadowing false
+
+|HostAdapter|
+|ObservedWriteFlow|
+|WriteFlow|
+|TranscriptPort|
+|StateUpdatePort|
+
+|HostAdapter|
+start
+if (操作类型?) then (write_task)
+  |ObservedWriteFlow|
+  :建立独立 call_scope;
+  :记录 WriteTaskReq request;
+  |WriteFlow|
+  :获取实例级 task_lock;
+  |TranscriptPort|
+  :append_task(AppendTaskReq);
+  if (追加成功?) then (否)
+    |WriteFlow|
+    :翻译为 WriteTaskReferenceError 或 WritePersistenceError;
+    |ObservedWriteFlow|
+    :记录 WriteTaskReq error;
+    |HostAdapter|
+    :捕获 WriteFlowError;
+    stop
+  endif
+  |TranscriptPort|
+  :snapshot(SnapshotReq);
+  if (快照成功?) then (否)
+    |WriteFlow|
+    :短路返回 WriteTaskResp(task_id, ZERO_USAGE, state_error);
+    |ObservedWriteFlow|
+    :记录 WriteTaskResp response;
+    |HostAdapter|
+    :接收部分成功响应;
+    stop
+  endif
+  |WriteFlow|
+  :调用 prompt_loader() 读取更新状态提示词;
+  if (提示词加载成功?) then (否)
+    :短路返回 WriteTaskResp(task_id, ZERO_USAGE, PROMPT_LOAD_ERROR);
+    |ObservedWriteFlow|
+    :记录 WriteTaskResp response;
+    |HostAdapter|
+    :接收部分成功响应;
+    stop
+  endif
+  |StateUpdatePort|
+  :update_state(UpdateStateReq);
+  if (状态更新成功?) then (是)
+    :在终态累计 Usage 并检查软预算(超限只告警);
+    |WriteFlow|
+    :返回 WriteTaskResp(task_id, usage, state_error=None);
+  else (否)
+    :在终态累计错误 Usage 并检查软预算(超限只告警);
+    |WriteFlow|
+    :返回 WriteTaskResp(task_id, exc.usage, state_error);
+  endif
+  |ObservedWriteFlow|
+  :记录 WriteTaskResp response;
+  |HostAdapter|
+  :接收 WriteTaskResp;
+  stop
+else (write_detail)
+  |ObservedWriteFlow|
+  :建立独立 call_scope;
+  :记录 WriteDetailReq request;
+  |TranscriptPort|
+  :append_detail(AppendDetailReq);
+  if (追加成功?) then (是)
+    |WriteFlow|
+    :返回 WriteDetailResp(accepted=True);
+    |ObservedWriteFlow|
+    :记录 WriteDetailResp response;
+    |HostAdapter|
+    :接收 WriteDetailResp;
+  else (否)
+    |WriteFlow|
+    :翻译为 WriteTaskReferenceError 或 WritePersistenceError;
+    |ObservedWriteFlow|
+    :记录 WriteDetailReq error;
+    |HostAdapter|
+    :捕获 WriteFlowError;
+  endif
+  stop
+endif
+@enduml

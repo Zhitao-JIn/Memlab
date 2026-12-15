@@ -1,7 +1,11 @@
-版本：v1.0.0
-摘要：facade 模块 1.0 契约：定义宿主与验证方调用的 MemoryFacadeProtocol 五个接口、强类型请求/响应/失败/用量模型，以及独立 FacadeError 错误体系。
+版本：v1.1.0
+摘要：facade 模块 1.1 契约：在 v1.0.0 基础上新增 FacadeNotImplementedError（错误码 FACADE_NOT_IMPLEMENTED，携带 operation），明确本阶段装配实现中 write_result、verify_result、query 暂未开放并立即抛出该错误且无副作用。
 
 # facade 模块 spec
+
+## 变更说明（v1.0.0 -> v1.1.0）
+- **向后兼容新增**：`memlab.facade` 懒加载出口新增 `FacadeNotImplementedError(FacadeError)`，固定 `code="FACADE_NOT_IMPLEMENTED"`，携带 `operation: str` 属性。
+- **阶段性可用边界**：`write_result`、`verify_result`、`query` 的请求/响应模型及后续正式语义保持 v1.0.0 不变；在当前阶段未实现这些方法的装配实例中，调用它们会立即抛出 `FacadeNotImplementedError` 且不产生任何追加、查询、模型或状态副作用。
 
 ## 对外契约
 
@@ -10,7 +14,7 @@
 - `memlab.facade.schemas`：
   - 值类型与公共模型：`ResultValue`、`Verifier`、`MetadataPair`、`FacadeUsage`、`FacadeFailureCode`、`FacadeFailure`
   - 五对请求/响应模型：`WriteTaskReq`、`WriteTaskResp`、`WriteDetailReq`、`WriteDetailResp`、`WriteResultReq`、`WriteResultResp`、`VerifyResultReq`、`VerifyResultResp`、`QueryReq`、`QueryResp`
-- `memlab.facade`（根出口懒加载）：`FacadeError`、`FacadeInvalidFieldError`、`FacadeTaskNotFoundError`、`FacadeWriteError`
+- `memlab.facade`（根出口懒加载）：`FacadeError`、`FacadeInvalidFieldError`、`FacadeTaskNotFoundError`、`FacadeWriteError`、`FacadeNotImplementedError`
 - 隔离约束：单独导入 `memlab.facade.interface` 或 `memlab.facade.schemas` 时，不得加载 `memlab.facade.errors`、任何业务模块具体实现或 `anthropic` SDK；契约目录内不直接 import 任何业务模块或 `anthropic` SDK。
 
 ### 2. 公开接口与数据模型

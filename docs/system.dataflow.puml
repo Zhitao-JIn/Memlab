@@ -1,0 +1,32 @@
+@startuml system-dataflow
+' 对象清单（与 system.flow.puml 一致）
+'   Host: 系统级; 范围: 宿主或验证方，调用 build_memory 与 MemoryFacadeProtocol
+'   Assembly: 装配级; 范围: build_memory 唯一装配函数（config/runtime/settings.json 与 prompts）
+'   HostAdapter: 入口适配层; 范围: HostFacade（校验与错误/信封映射，预留方法抛 FacadeNotImplementedError）
+'   Orchestrator: 编排层; 范围: ObservedWriteFlow + WriteFlow + ObservationLedger
+'   OutboundAdapters: 出站适配层; 范围: ObservedTranscriptTool / TranscriptTool 与 ObservedStateUpdateTool / StateUpdateTool
+'   BusinessStorageAndRunner: 业务模块; 范围: JsonlTranscriptStore、ScopedMemoryTool、LlmRunnerProtocol
+title memlab 系统入口数据流（MEM-24）
+skinparam defaultFontName "Microsoft YaHei"
+skinparam shadowing false
+left to right direction
+
+rectangle "Host\n[系统级]" as Host
+rectangle "Assembly\n[装配级]\nsettings.json + prompts" as Assembly
+rectangle "HostAdapter\n[入口适配层]\nHostFacade" as HostAdapter
+rectangle "Orchestrator\n[编排层]\nWriteFlow + 脱敏观测账本" as Orchestrator
+rectangle "OutboundAdapters\n[出站适配层]\nTranscriptTool + StateUpdateTool" as OutboundAdapters
+rectangle "BusinessStorageAndRunner\n[业务模块]\nStore + ScopedMemoryTool + Runner" as Business
+
+Host --> Assembly : "data_root, model | runner"
+Assembly --> Host : "MemoryFacadeProtocol\n失败: ValueError | AssemblyError"
+Host --> HostAdapter : "WriteTaskReq | WriteDetailReq\n(或预留 Req 触发 FacadeNotImplementedError)"
+HostAdapter --> Host : "WriteTaskResp | WriteDetailResp\n失败: FacadeInvalidFieldError |\nFacadeTaskNotFoundError | FacadeWriteError"
+HostAdapter --> Orchestrator : "adapters/host 信封\nWriteTaskReq | WriteDetailReq"
+Orchestrator --> HostAdapter : "WriteTaskResp(task_id, Usage, state_error?) |\nWriteDetailResp | WriteFlowError"
+Orchestrator --> OutboundAdapters : "AppendTaskReq / AppendDetailReq / SnapshotReq /\nUpdateStateReq(new_trace, transcript, prompt_loader 产出的提示词)"
+OutboundAdapters --> Orchestrator : "AppendTaskResp / AppendDetailResp / SnapshotResp /\nUpdateStateResp(Usage) | 具名适配器错误(含 Usage)"
+Orchestrator --> Orchestrator : "observability.jsonl\n裁剪: 仅强类型白名单摘要(ObservationSummary)\n提示词加载失败短路返回 ZERO_USAGE + STATE_UPDATE_FAILED\n软预算: 32000 in / 8000 out 只告警"
+OutboundAdapters --> Business : "TranscriptEvent / MemoryScope(STATE读写, 视图只读) /\nScopedMemoryTool + 用户路径消息"
+Business --> OutboundAdapters : "<data_root>/transcript/<task_id>.jsonl\n<data_root>/state.md (# 当前任务 <task_id>)\nRunnerOutput / RunnerError(Usage)"
+@enduml
