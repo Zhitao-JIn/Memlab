@@ -40,7 +40,7 @@ class ObservationLedger:
         try:
             with self._lock:
                 self._path.parent.mkdir(parents=True, exist_ok=True)
-                with self._path.open("a", encoding="utf-8") as fh:
+                with self._path.open("a", encoding="utf-8", newline="\n") as fh:
                     fh.write(line)
                     fh.flush()
         except OSError as exc:

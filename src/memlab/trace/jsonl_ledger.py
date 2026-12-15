@@ -55,7 +55,7 @@ class JsonlTraceLedger:
         # step 2: 确保父目录存在并追加落盘
         try:
             self._ledger_path.parent.mkdir(parents=True, exist_ok=True)
-            with self._ledger_path.open("a", encoding="utf-8") as fh:
+            with self._ledger_path.open("a", encoding="utf-8", newline="\n") as fh:
                 written_chars = fh.write(line)
                 fh.flush()
         except OSError as exc:

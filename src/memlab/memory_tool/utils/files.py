@@ -30,6 +30,7 @@ from memlab.memory_tool.utils.views import (
 
 _FILE_CREATE_MODE = 0o600
 _DIR_CREATE_MODE = 0o700
+_TEMP_FILE_OPEN_FLAGS = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)
 logger = logging.getLogger(__name__)
 
 
@@ -142,7 +143,7 @@ def create_physical_file(
     created_dirs = _ensure_parent_dirs(target_path.parent)
     temp_path = target_path.parent / f".tmp-{os.getpid()}-{uuid.uuid4()}"
     try:
-        fd = os.open(temp_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, _FILE_CREATE_MODE)
+        fd = os.open(temp_path, _TEMP_FILE_OPEN_FLAGS, _FILE_CREATE_MODE)
         try:
             _write_all_and_sync(fd, data)
         finally:
@@ -508,7 +509,7 @@ def _atomic_write_utf8(target_path: Path, content: str, virtual_path: str) -> No
 
     temp_path = target_path.parent / f".tmp-{os.getpid()}-{uuid.uuid4()}"
     try:
-        fd = os.open(temp_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, _FILE_CREATE_MODE)
+        fd = os.open(temp_path, _TEMP_FILE_OPEN_FLAGS, _FILE_CREATE_MODE)
         try:
             _write_all_and_sync(fd, data)
         finally:

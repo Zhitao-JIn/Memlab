@@ -94,7 +94,12 @@ def test_append_list_ordering_defaults_and_file_layout(tmp_path: Path) -> None:
     ]
     assert [item.seq for item in records] == [0, 1, 2, 3, 4]
 
-    raw_text = task_file.read_text(encoding="utf-8")
+    raw_bytes = task_file.read_bytes()
+    assert b"\r" not in raw_bytes
+    assert raw_bytes.endswith(b"\n")
+    assert raw_bytes.count(b"\n") == 5
+
+    raw_text = raw_bytes.decode("utf-8")
     assert raw_text.endswith("\n")
     assert len(raw_text.splitlines()) == 5
 
