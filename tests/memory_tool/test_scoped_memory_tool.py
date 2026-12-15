@@ -862,3 +862,89 @@ def test_call_boundary_translates_errors_without_leaking_physical_path(tmp_path:
     with pytest.raises(ToolError) as scope_exc:
         tool.call({"command": "create", "path": "/memories/index.md", "file_text": "nope"})
     assert str(tmp_path) not in str(scope_exc.value)
+
+
+def test_create_str_replace_insert_preserve_lf_bytes_without_crlf(tmp_path: Path) -> None:
+    """验证 create、str_replace 与 insert 逐字节落盘 LF 且不产生 CRLF。"""
+    tool = ScopedMemoryTool(tmp_path, SCOPE_UPDATE_STATE)
+    state_path = tmp_path / "state.md"
+
+    # step 1: 验证 create -> 多行 str_replace -> 单行 str_replace -> insert 的物理字节
+    tool.create(
+        BetaMemoryTool20250818CreateCommand(
+            command="create",
+            path="/memories/state.md",
+            file_text="a\nb\nc\n",
+        )
+    )
+    created_bytes = state_path.read_bytes()
+    assert created_bytes == b"a\nb\nc\n"
+    assert b"\r" not in created_bytes
+
+    tool.str_replace(
+        BetaMemoryTool20250818StrReplaceCommand(
+            command="str_replace",
+            path="/memories/state.md",
+            old_str="a\nb",
+            new_str="x\ny",
+        )
+    )
+    multi_replaced_bytes = state_path.read_bytes()
+    assert multi_replaced_bytes == b"x\ny\nc\n"
+    assert b"\r" not in multi_replaced_bytes
+
+    tool.str_replace(
+        BetaMemoryTool20250818StrReplaceCommand(
+            command="str_replace",
+            path="/memories/state.md",
+            old_str="c",
+            new_str="z",
+        )
+    )
+    single_replaced_bytes = state_path.read_bytes()
+    assert single_replaced_bytes == b"x\ny\nz\n"
+    assert b"\r" not in single_replaced_bytes
+
+    tool.insert(
+        BetaMemoryTool20250818InsertCommand(
+            command="insert",
+            path="/memories/state.md",
+            insert_line=1,
+            insert_text="i",
+        )
+    )
+    inserted_bytes = state_path.read_bytes()
+    assert inserted_bytes == b"x\ni\ny\nz\n"
+    assert b"\r" not in inserted_bytes
+
+
+def test_seeded_atomic_edit_preserves_lf_bytes_without_crlf(tmp_path: Path) -> None:
+    """独立用字节种子覆盖原子编辑路径，避免 create 失败时掩盖编辑写入缺陷。"""
+    seeded_state = tmp_path / "state.md"
+    seeded_state.write_bytes(b"a\nb\nc\n")
+    seeded_tool = ScopedMemoryTool(tmp_path, SCOPE_UPDATE_STATE)
+
+    # step 1: 验证字节种子下的多行 str_replace 与 insert 均逐字节落盘 LF
+    seeded_tool.str_replace(
+        BetaMemoryTool20250818StrReplaceCommand(
+            command="str_replace",
+            path="/memories/state.md",
+            old_str="a\nb",
+            new_str="x\ny",
+        )
+    )
+    seeded_replaced = seeded_state.read_bytes()
+    assert seeded_replaced == b"x\ny\nc\n"
+    assert b"\r" not in seeded_replaced
+
+    seeded_tool.insert(
+        BetaMemoryTool20250818InsertCommand(
+            command="insert",
+            path="/memories/state.md",
+            insert_line=1,
+            insert_text="i",
+        )
+    )
+    seeded_inserted = seeded_state.read_bytes()
+    assert seeded_inserted == b"x\ni\ny\nc\n"
+    assert b"\r" not in seeded_inserted

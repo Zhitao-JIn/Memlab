@@ -85,7 +85,7 @@ def write_event_line(path: Path, event: TranscriptEvent, *, exclusive: bool) -> 
     """
     line = encode_persisted_event_line(event)
     mode = "x" if exclusive else "a"
-    with path.open(mode, encoding="utf-8") as fh:
+    with path.open(mode, encoding="utf-8", newline="\n") as fh:
         fh.write(line)
         fh.flush()
 

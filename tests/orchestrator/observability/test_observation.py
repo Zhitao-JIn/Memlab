@@ -67,7 +67,11 @@ def test_observation_records_step_ids_sanitized_summaries_and_independent_budget
     assert resp2.accepted is True
     assert not any(rec.getMessage().startswith("token_budget_exceeded") for rec in caplog.records)
 
-    raw_text = ledger_path.read_text(encoding="utf-8")
+    raw_bytes = ledger_path.read_bytes()
+    assert b"\r" not in raw_bytes
+    assert raw_bytes.endswith(b"\n")
+    assert raw_bytes.count(b"\n") == 12
+    raw_text = raw_bytes.decode("utf-8")
     assert "SECRET_TASK_BODY" not in raw_text
     assert "SECRET_DETAIL_BODY" not in raw_text
     assert "SECRET_SYSTEM_PROMPT" not in raw_text
